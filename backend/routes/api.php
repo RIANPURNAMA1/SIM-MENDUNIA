@@ -654,6 +654,9 @@ Route::get('/guru/penilaian-rekap/{kelasId}', [GuruDashboardController::class, '
         Route::post('/welcome-video', [LmsController::class, 'updateWelcomeVideo'])->middleware('role:MANAGER,HR,ADMIN');
         Route::post('/welcome-video-url', [LmsController::class, 'updateWelcomeVideoUrl'])->middleware('role:MANAGER,HR,ADMIN');
         Route::delete('/welcome-video', [LmsController::class, 'deleteWelcomeVideo'])->middleware('role:MANAGER,HR,ADMIN');
+        // Guru dengan akses penuh LMS (Manager / HR / Admin)
+        Route::get('/guru-access', [LmsController::class, 'guruAccess'])->middleware('role:MANAGER,HR,ADMIN');
+        Route::post('/guru-access', [LmsController::class, 'updateGuruAccess'])->middleware('role:MANAGER,HR,ADMIN');
         // Rekap nilai kandidat (kategori paket + batch + level)
         Route::get('/rekap-nilai', [\App\Http\Controllers\Admin\RekapNilaiController::class, 'index']);
         // Quiz References (Manager): urutan statis sebelum /{id}

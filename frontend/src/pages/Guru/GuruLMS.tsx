@@ -3,7 +3,8 @@ import { useNavigate } from 'react-router-dom'
 import {
   BookOpen, Plus, FileText, X, Image as ImageIcon, Download, Trash2,
   ChevronRight, ArrowLeft, Layers, Search, Video, GripVertical, Edit3,
-  ChevronUp, ChevronDown, Upload, FolderOpen, ListChecks, Eye, Trophy, Users, History, HelpCircle, Check, Lock, Activity, Volume2, CalendarCheck, PlayCircle
+  ChevronUp, ChevronDown, Upload, FolderOpen, ListChecks, Eye, Trophy, Users, History, HelpCircle, Check, Lock, Activity, Volume2, CalendarCheck, PlayCircle,
+  ShieldCheck,
 } from 'lucide-react'
 import ReactQuill from 'react-quill-new'
 import 'react-quill-new/dist/quill.snow.css'
@@ -29,6 +30,7 @@ interface Course {
   lessons_count: number
   files_count: number
   can_manage?: boolean
+  full_access?: boolean
   kelas_sensei_id?: number | null
   tanggal_mulai?: string | null
   tanggal_selesai?: string | null
@@ -737,7 +739,7 @@ export default function GuruLMS() {
   )
   const sedangBerlangsungCount = courses.filter(c => c.is_berlangsung).length
   const diajarCount = courses.filter(c => c.can_manage).length
-  const hanyaBacaCount = courses.filter(c => !c.can_manage).length
+  const hanyaBacaCount = courses.filter(c => !c.can_manage && !c.full_access).length
 
   const getFileIcon = (type: string | null) => {
     if (!type) return <FileText size={15} className="text-gray-400" />
@@ -819,11 +821,16 @@ export default function GuruLMS() {
                 </div>
               </div>
               <div className="flex items-center gap-1.5 sm:shrink-0">
-                {!canManage && (
+                {!canManage && (selectedCourse.full_access ? (
+                  <span className="flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1.5 rounded-lg"
+                    title="Anda diberi akses penuh oleh admin: bisa monitoring, melihat hasil & menilai paket soal">
+                    <ShieldCheck size={12} /> Akses Penuh
+                  </span>
+                ) : (
                   <span className="flex items-center gap-1 text-[10px] font-bold text-slate-500 bg-slate-100 px-2.5 py-1.5 rounded-lg">
                     <Eye size={12} /> Hanya Baca
                   </span>
-                )}
+                ))}
                 {canManage && (
                   <>
                     <button onClick={() => openEditCourse(selectedCourse)}
@@ -1821,11 +1828,15 @@ export default function GuruLMS() {
                             {courseActive ? 'Aktif' : 'Ditutup'}
                           </span>
                         )}
-                        {!course.can_manage && (
+                        {!course.can_manage && (course.full_access ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                            <ShieldCheck size={10} /> Akses Penuh
+                          </span>
+                        ) : (
                           <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-500">
                             <Eye size={10} /> Hanya Baca
                           </span>
-                        )}
+                        ))}
                       </div>
 
                       <div className="mt-auto flex items-center gap-3 pt-2 text-[11px] font-medium text-[#8B90A0]">

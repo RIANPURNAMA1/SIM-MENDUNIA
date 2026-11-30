@@ -1108,6 +1108,53 @@ class LmsController extends Controller
         return response()->json(['welcome_video' => $path, 'welcome_video_url' => null]);
     }
 
+    /**
+     * Daftar guru + siapa saja yang diberi akses penuh LMS (lihat
+     * LmsSetting::guruFullAccessIds()).
+     */
+    public function guruAccess()
+    {
+        $selected = LmsSetting::guruFullAccessIds();
+
+        $gurus = \App\Models\User::where('role', 'GURU')
+            ->orderBy('name')
+            ->get(['id', 'name', 'email', 'status'])
+            ->map(fn ($u) => [
+                'id' => (int) $u->id,
+                'name' => $u->name,
+                'email' => $u->email,
+                'status' => $u->status,
+                'full_access' => in_array((int) $u->id, $selected, true),
+            ])
+            ->values();
+
+        return response()->json([
+            'gurus' => $gurus,
+            'full_access_ids' => $selected,
+        ]);
+    }
+
+    public function updateGuruAccess(Request $request)
+    {
+        $data = $request->validate([
+            'user_ids' => 'present|array',
+            'user_ids.*' => 'integer|exists:users,id',
+        ]);
+
+        // Hanya akun berperan GURU yang boleh disimpan.
+        $ids = \App\Models\User::whereIn('id', $data['user_ids'])
+            ->where('role', 'GURU')
+            ->pluck('id')
+            ->all();
+
+        LmsSetting::setGuruFullAccessIds($ids);
+
+        return response()->json([
+            'message' => 'Akses guru berhasil disimpan',
+            'full_access_ids' => LmsSetting::guruFullAccessIds(),
+        ]);
+    }
+
     public function updateWelcomeVideoUrl(Request $request)
     {
         $data = $request->validate([

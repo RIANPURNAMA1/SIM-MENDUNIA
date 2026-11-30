@@ -629,6 +629,8 @@ export const lmsAdminApi = {
   uploadWelcomeVideo: (fd: FormData) => api.post('/admin/lms/welcome-video', fd, { headers: { 'Content-Type': 'multipart/form-data' } }),
   saveWelcomeVideoUrl: (url: string) => api.post('/admin/lms/welcome-video-url', { url }),
   deleteWelcomeVideo: () => api.delete('/admin/lms/welcome-video'),
+  guruAccess: () => api.get('/admin/lms/guru-access'),
+  saveGuruAccess: (userIds: number[]) => api.post('/admin/lms/guru-access', { user_ids: userIds }),
 }
 
 export const assignmentApi = {

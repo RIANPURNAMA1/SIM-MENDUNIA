@@ -7,6 +7,7 @@ use App\Models\Batch;
 use App\Models\Course;
 use App\Models\KelasSensei;
 use App\Models\Lesson;
+use App\Models\LmsSetting;
 use App\Models\QuizAnswer;
 use App\Models\QuizAttempt;
 use App\Models\QuizCategory;
@@ -51,6 +52,11 @@ class GuruQuizController extends Controller
         if ($linked) {
             return $paket;
         }
+        // Guru yang diberi akses penuh oleh admin (Pengaturan LMS) boleh
+        // mengakses paket soal di kursus mana pun, termasuk yang "Hanya Baca".
+        if (LmsSetting::guruHasFullAccess($userId)) {
+            return $paket;
+        }
         abort(404);
     }
 
@@ -77,6 +83,9 @@ class GuruQuizController extends Controller
             })
             ->exists();
         if ($linked) {
+            return $question;
+        }
+        if (LmsSetting::guruHasFullAccess($userId)) {
             return $question;
         }
         abort(404);
@@ -240,6 +249,13 @@ class GuruQuizController extends Controller
             if ($ids !== null) {
                 return $ids;
             }
+        }
+
+        // Guru akses penuh yang membuka paket milik orang lain (mis. kursus
+        // manual "Semua kandidat") melihat seluruh peserta paket, bukan hanya
+        // siswa dari kelas yang ia ajar sendiri.
+        if ((int) $paket->user_id !== (int) $userId && LmsSetting::guruHasFullAccess($userId)) {
+            return null;
         }
 
         return $this->classStudentIds($userId);
@@ -610,7 +626,7 @@ class GuruQuizController extends Controller
             return response()->json(['message' => 'Unauthenticated'], 401);
         }
 
-        $paket = $this->ownPaket($paketId, $user->id);
+        $paket = $this->accessiblePaket($paketId, $user->id);
 
         return response()->json([
             'paket' => $paket->load('batch:id,nama_batch', 'course:id,title'),

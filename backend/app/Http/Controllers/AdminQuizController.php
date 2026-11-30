@@ -1000,6 +1000,14 @@ $data = $request->validate([
             'title' => $lesson->title,
         ] : null;
 
+        // Monitoring dari halaman pertemuan dibatasi ke batch + level milik pertemuan
+        // itu. $lesson sudah divalidasi sebagai anak dari $course, jadi scope
+        // diambil dari $course — bukan dari query string, supaya klien tidak
+        // bisa mengarang batch lain. Monitoring per paket soal (tanpa lesson_id)
+        // tetap lintas batch. Dihitung di sini karena juga dipakai respons kosong.
+        $restrictBatchId = $lesson ? (int) ($course->batch_id ?? 0) : 0;
+        $restrictLevel = $lesson ? ($course->level === null ? null : (string) $course->level) : null;
+
         $pakets = QuizPaket::whereIn('id', $paketIds)
             ->withCount('questions')
             ->orderBy('id')
@@ -1016,14 +1024,14 @@ $data = $request->validate([
                     'level' => $course->level,
                     'batch_name' => $course->batch?->nama_batch,
                 ],
-'lesson' => $lessonPayload,
-            'scope' => [
-                'batch_id' => $restrictBatchId > 0 ? $restrictBatchId : null,
-                'level' => $restrictLevel,
-                'batch_name' => $restrictBatchId > 0
-                    ? \App\Models\Batch::where('id', $restrictBatchId)->value('nama_batch')
-                    : null,
-            ],
+                'lesson' => $lessonPayload,
+                'scope' => [
+                    'batch_id' => $restrictBatchId > 0 ? $restrictBatchId : null,
+                    'level' => $restrictLevel,
+                    'batch_name' => $restrictBatchId > 0
+                        ? \App\Models\Batch::where('id', $restrictBatchId)->value('nama_batch')
+                        : null,
+                ],
                 'pakets' => [],
                 'paket' => null,
                 'server_time' => now()->toIso8601String(),
@@ -1036,14 +1044,6 @@ $data = $request->validate([
         $paket->load('questions');
         $paket->loadMissing(['course:id,level,kelas_sensei_id', 'course.kelasSensei:id,level']);
         $levelPaket = $this->levelResmiPaket($paket);
-
-        // Monitoring dari halaman pertemuan dibatasi ke batch + level milik pertemuan
-        // itu. $lesson sudah divalidasi sebagai anak dari $course, jadi scope
-        // diambil dari $course — bukan dari query string, supaya klien tidak
-        // bisa mengarang batch lain. Monitoring dari bank paket soal tidak
-        // mengirim lesson_id, jadi tetap lintas batch.
-        $restrictBatchId = $lesson ? (int) ($course->batch_id ?? 0) : 0;
-        $restrictLevel = $lesson ? ($course->level === null ? null : (string) $course->level) : null;
 
         $scope = function ($q) use ($batchIds, $restrictBatchId, $restrictLevel) {
             $q->whereHas('siswa', function ($sq) use ($batchIds, $restrictBatchId, $restrictLevel) {

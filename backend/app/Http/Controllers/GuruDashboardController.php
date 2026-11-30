@@ -526,8 +526,13 @@ class GuruDashboardController extends Controller
 
         $kelasMap = $kelasList->keyBy('id');
 
-        $courses->transform(function ($course) use ($user, $kelasMap) {
+        $fullAccess = \App\Models\LmsSetting::guruHasFullAccess($user->id);
+
+        $courses->transform(function ($course) use ($user, $kelasMap, $fullAccess) {
             $course->can_manage = (int) $course->user_id === (int) $user->id;
+            // Akses penuh dari admin: boleh monitor/nilai paket soal kursus ini
+            // walau bukan pemiliknya (edit kursus tetap milik pemilik).
+            $course->full_access = $fullAccess;
             $course->tanggal_mulai = null;
             $course->tanggal_selesai = null;
             $course->tanggal_mulai_formatted = null;

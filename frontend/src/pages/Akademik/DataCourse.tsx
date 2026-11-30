@@ -6,10 +6,12 @@ import {
   Award, Users, UserCheck, UserRound, Pencil, Loader2, ArrowLeft, Video, UploadCloud, Upload, Mic, RotateCcw,
   Settings, LayoutGrid, ShieldCheck, Link2, Link2Off, Building2, Layers, Settings2, FileCheck2, Radio,
   ClipboardPaste, Tags, BarChart3, Copy, CheckCircle2,
-  Sparkles,
+  Sparkles, Calculator,
 } from 'lucide-react'
 import ReactQuill from 'react-quill-new'
 import 'react-quill-new/dist/quill.snow.css'
+import GuruAccessModal from '../../components/GuruAccessModal'
+import CourseAccumulationModal from '../../components/CourseAccumulationModal'
 import { lmsAdminApi, adminCabangApi, jadwalLevelApi, adminQuizApi, cabangApi, APP_URL, quizReferenceApi } from '../../services/api'
 import { getYouTubeEmbedUrl } from '../../utils/youtube'
 import { isQuestionAudioFile, QUESTION_AUDIO_ACCEPT } from '../../utils/questionMedia'
@@ -866,6 +868,8 @@ export default function DataCourse() {
 
   // ==================== Welcome Video Setting ====================
   const [showWelcomeSettings, setShowWelcomeSettings] = useState(false)
+  const [showGuruAccess, setShowGuruAccess] = useState(false)
+  const [showAkumulasi, setShowAkumulasi] = useState(false)
   const [welcomeVideo, setWelcomeVideo] = useState<string | null>(null)
   const [welcomeVideoUrl, setWelcomeVideoUrl] = useState<string | null>(null)
   const [welcomeFile, setWelcomeFile] = useState<File | null>(null)
@@ -2930,9 +2934,10 @@ const visibleBatches = filterCabang
                         className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1a73e8] bg-[#f1f3f4] px-2 py-1.5 hover:bg-[#f1f3f4] transition-colors">
                         <Eye size={13} /> Hasil
                       </button>
-                      {false && (
+                      {source === 'course' && !!(activeCourse?.id ?? p.course_id) && (
                         <button onClick={() => openQuizMonitor(p)}
-                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#c5221f] bg-[#fce8e6] px-2 py-1.5 hover:bg-[#f6d7d5] transition-colors">
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#c5221f] bg-[#fce8e6] px-2 py-1.5 hover:bg-[#f6d7d5] transition-colors"
+                          title="Pantau pengerjaan paket soal ini secara langsung">
                           <Radio size={13} /> Monitoring
                         </button>
                       )}
@@ -3217,6 +3222,13 @@ const visibleBatches = filterCabang
             </div>
           </div>
           <div className="flex items-center gap-2">
+            {view === 'quiz' && activeCourse && quizPakets.length > 0 && (!activeCourse.kelas_sensei_id || courseTab === 'quiz') && (
+              <button onClick={() => setShowAkumulasi(true)}
+                title="Gabungkan nilai semua paket soal & tentukan lulus / tidak lulus"
+                className="inline-flex items-center gap-1.5 border border-[#1a73e8] bg-[#e8f0fe] px-3 py-2 text-[12px] font-semibold text-[#1a73e8] hover:bg-[#d2e3fc]">
+                <Calculator size={15} /> Akumulasi Nilai
+              </button>
+            )}
             {view === 'quiz' && activeCourse && !isAdminCabang && (
               !activeCourse.kelas_sensei_id || courseTab === 'quiz' ? (
                 <>
@@ -3280,7 +3292,7 @@ const visibleBatches = filterCabang
                     </div>
                     <div>
                       <p className="text-sm font-bold text-[#202124]">Pengaturan</p>
-                      <p className="text-[11px] text-[#80868b] mt-0.5 leading-snug">Tampilan, sambutan &amp; quiz kursus</p>
+                      <p className="text-[11px] text-[#80868b] mt-0.5 leading-snug">Tampilan, sambutan &amp; akses guru</p>
                     </div>
                   </button>
                   <button onClick={openCreateCourseCat}
@@ -6596,6 +6608,17 @@ const visibleBatches = filterCabang
         </div>
       )}
 
+      {showGuruAccess && <GuruAccessModal onClose={() => setShowGuruAccess(false)} />}
+
+      {showAkumulasi && activeCourse && (
+        <CourseAccumulationModal
+          courseId={activeCourse.id}
+          courseTitle={activeCourse.title}
+          pakets={quizPakets.map(p => ({ id: p.id, title: p.title }))}
+          onClose={() => setShowAkumulasi(false)}
+        />
+      )}
+
       {/* ==================== WELCOME VIDEO SETTINGS MODAL ==================== */}
       {showWelcomeSettings && (
         <div className="fixed inset-0 z-[70] #202124-\[#202124\] flex items-center justify-center p-4" onClick={() => setShowWelcomeSettings(false)}>
@@ -6617,6 +6640,17 @@ const visibleBatches = filterCabang
             </div>
 
             <div className="p-5 space-y-4">
+              <button onClick={() => { setShowWelcomeSettings(false); setShowGuruAccess(true) }}
+                className="w-full flex items-center gap-3 border border-[#dadce0] px-3.5 py-3 text-left hover:border-[#1a73e8] hover:bg-[#f8f9fa] transition-colors">
+                <div className="w-8 h-8 bg-[#e6f4ea] flex items-center justify-center shrink-0">
+                  <ShieldCheck size={16} className="text-[#137333]" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-bold text-[#202124]">Akses Penuh Guru</p>
+                  <p className="text-[10px] text-[#80868b]">Izinkan guru tertentu monitoring &amp; menilai paket soal di semua kursus</p>
+                </div>
+                <ChevronRight size={16} className="text-[#80868b] shrink-0" />
+              </button>
               {welcomeLoading ? (
                 <div className="flex items-center justify-center py-10">
                   <div className="w-6 h-6  border-2 border-[#1a73e8] border-t-transparent animate-spin" />
