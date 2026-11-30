@@ -1,36 +1,48 @@
 import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { MailCheck, Send, ArrowLeft, KeyRound } from "lucide-react";
+import { Send, ArrowLeft, KeyRound, MessageCircle } from "lucide-react";
 import api from "../services/api";
+
+/** Hanya digit, dan batasi panjang agar input tetap wajar. */
+const cleanPhone = (v: string) => v.replace(/[^\d+]/g, "").slice(0, 16);
 
 export default function ForgotPassword() {
   const navigate = useNavigate();
-  const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
-  const [devResetUrl, setDevResetUrl] = useState("");
+  const [maskedPhone, setMaskedPhone] = useState("");
+  const [devCode, setDevCode] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError("");
     setSuccess("");
-    setDevResetUrl("");
+    setMaskedPhone("");
+    setDevCode("");
 
     setIsSubmitting(true);
     try {
-      const res = await api.post("/auth/forgot-password", { email });
+      const res = await api.post("/auth/forgot-password", { phone });
       setSuccess(res.data.message);
-      if (res.data.dev_reset_url) setDevResetUrl(res.data.dev_reset_url);
+      setMaskedPhone(res.data.masked_phone ?? "");
+      setDevCode(res.data.dev_code ?? "");
     } catch (err: any) {
       setError(
         err.response?.data?.message ||
-          err.response?.data?.errors?.email?.[0] ||
-          "Gagal mengirim link reset password"
+          err.response?.data?.errors?.phone?.[0] ||
+          "Gagal mengirim kode OTP"
       );
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const goToOtp = () => {
+    const params = new URLSearchParams({ phone });
+    if (maskedPhone) params.set("to", maskedPhone);
+    navigate(`/reset-password?${params.toString()}`);
   };
 
   return (
@@ -45,8 +57,8 @@ export default function ForgotPassword() {
 
             <h1 className="text-2xl font-bold text-[#1c1e21] mb-1">Lupa Kata Sandi</h1>
             <p className="text-sm text-[#606770] mb-6">
-              Masukkan email terdaftar. Kami akan mengirimkan link untuk membuat
-              password baru ke inbox Anda.
+              Masukkan nomor WhatsApp yang terdaftar di akun Anda. Kami akan
+              mengirimkan kode OTP lewat WhatsApp untuk membuat password baru.
             </p>
 
             {error && (
@@ -57,20 +69,34 @@ export default function ForgotPassword() {
 
             {success ? (
               <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-5 text-center">
-                <MailCheck size={34} className="mx-auto mb-3 text-emerald-600" />
+                <MessageCircle size={34} className="mx-auto mb-3 text-emerald-600" />
                 <p className="text-sm font-bold text-emerald-800 mb-1">
                   Kode OTP sudah dikirim
                 </p>
                 <p className="text-[13px] text-emerald-700 leading-relaxed">
-                  {success}
+                  {maskedPhone ? (
+                    <>
+                      Jika nomor <span className="font-bold">{maskedPhone}</span> terdaftar,
+                      kode OTP sudah kami kirim lewat WhatsApp.
+                    </>
+                  ) : (
+                    success
+                  )}
                 </p>
                 <p className="text-[12px] text-emerald-600 mt-3">
-                  Silakan cek folder spam bila email belum sampai dalam 5 menit.
+                  Belum masuk dalam 2 menit? Pastikan nomornya benar, lalu kirim ulang.
                 </p>
+
+                {devCode && /^\d{6}$/.test(devCode) && (
+                  <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2">
+                    <p className="text-[11px] font-bold text-amber-700">MODE DEVELOPMENT — kode OTP</p>
+                    <p className="text-xl font-extrabold tracking-widest text-amber-800">{devCode}</p>
+                  </div>
+                )}
 
                 <button
                   type="button"
-                  onClick={() => navigate(`/reset-password?email=${encodeURIComponent(email)}`)}
+                  onClick={goToOtp}
                   className="mt-4 w-full bg-[#0E6187] text-white font-bold text-[15px] py-2.5 rounded-lg hover:bg-[#1a5e6f] transition-colors"
                 >
                   Masukkan Kode OTP
@@ -80,34 +106,42 @@ export default function ForgotPassword() {
                   type="button"
                   onClick={() => {
                     setSuccess("");
-                    setDevResetUrl("");
-                    setEmail("");
+                    setMaskedPhone("");
+                    setDevCode("");
                   }}
                   className="mt-3 text-sm font-semibold text-[#0E6187] hover:underline"
                 >
-                  Kirim ulang ke email lain
+                  Ganti nomor WhatsApp
                 </button>
               </div>
             ) : (
               <form onSubmit={handleSubmit} className="flex flex-col gap-4">
                 <div>
                   <label className="block text-sm font-semibold text-[#1c1e21] mb-2">
-                    Email
+                    Nomor WhatsApp
                   </label>
-                  <input
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    required
-                    autoFocus
-                    placeholder="contoh: siswa@mendunia.com"
-                    className="w-full h-[52px] px-4 text-[17px] bg-[#f5f6f7] border border-[#dddfe2] rounded-lg focus:outline-none focus:border-[#0E6187] focus:ring-1 focus:ring-[#0E6187] text-[#1c1e21] placeholder-[#8d949e]"
-                  />
+                  <div className="relative">
+                    <MessageCircle size={20} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#25D366]" />
+                    <input
+                      type="tel"
+                      inputMode="tel"
+                      autoComplete="tel"
+                      value={phone}
+                      onChange={(e) => setPhone(cleanPhone(e.target.value))}
+                      required
+                      autoFocus
+                      placeholder="contoh: 081234567890"
+                      className="w-full h-[52px] pl-11 pr-4 text-[17px] bg-[#f5f6f7] border border-[#dddfe2] rounded-lg focus:outline-none focus:border-[#0E6187] focus:ring-1 focus:ring-[#0E6187] text-[#1c1e21] placeholder-[#8d949e]"
+                    />
+                  </div>
+                  <p className="mt-1.5 text-[12px] text-[#606770]">
+                    Gunakan nomor yang sama dengan yang Anda daftarkan.
+                  </p>
                 </div>
 
                 <button
                   type="submit"
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || phone.replace(/\D/g, "").length < 9}
                   className="w-full mt-1 bg-[#0E6187] text-white font-bold text-[18px] py-3 rounded-lg hover:bg-[#1a5e6f] transition-colors flex justify-center items-center gap-2 h-[48px] disabled:opacity-70 disabled:cursor-not-allowed"
                 >
                   {isSubmitting ? (

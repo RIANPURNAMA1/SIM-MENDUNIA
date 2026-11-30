@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
-import { Calculator, X, Loader2, Search, Download, CheckCircle2, XCircle, Users } from 'lucide-react'
+import { Calculator, X, Loader2, Search, Download, CheckCircle2, XCircle, Users, FileSpreadsheet } from 'lucide-react'
 import * as XLSX from 'xlsx'
+import { buildAccumulationPdf } from '../utils/accumulationPdf'
 import { adminQuizApi } from '../services/api'
 
 interface PaketRef {
@@ -17,7 +18,7 @@ interface Participant {
   attempts: { status: string }[]
 }
 
-interface Row {
+export interface Row {
   siswa_id: number
   nama: string
   batch: string | null
@@ -48,11 +49,13 @@ function readSaved(courseId: number): { passing: string; missingZero: boolean } 
  * Nilai akhir = rata-rata semua paket; paket yang belum dikerjakan dihitung 0
  * (bisa dimatikan supaya hanya paket yang dikerjakan yang dirata-rata).
  */
-export default function CourseAccumulationModal({ courseId, courseTitle, pakets, onClose }: {
+export default function CourseAccumulationModal({ courseId, courseTitle, pakets, onClose, fetchResults }: {
   courseId: number
   courseTitle: string
   pakets: PaketRef[]
   onClose: () => void
+  /** Sumber hasil per paket. Bawaan: endpoint admin; halaman guru memakai endpoint guru. */
+  fetchResults?: (paketId: number) => Promise<{ data?: { participants?: Participant[] } }>
 }) {
   const saved = readSaved(courseId)
   const [passing, setPassing] = useState(saved.passing)
@@ -76,7 +79,8 @@ export default function CourseAccumulationModal({ courseId, courseTitle, pakets,
     setLoading(true)
     setError(null)
     try {
-      const responses = await Promise.all(pakets.map(p => adminQuizApi.results(p.id)))
+      const load = fetchResults ?? ((id: number) => adminQuizApi.results(id))
+      const responses = await Promise.all(pakets.map(p => load(p.id)))
       const map: Record<number, Participant[]> = {}
       pakets.forEach((p, i) => { map[p.id] = responses[i].data?.participants || [] })
       setResults(map)
@@ -130,20 +134,52 @@ export default function CourseAccumulationModal({ courseId, courseTitle, pakets,
 
   const lulusCount = rows.filter(r => r.lulus).length
 
+  const fileBase = `Akumulasi Nilai - ${courseTitle.replace(/[\\/:*?"<>|]/g, '').slice(0, 60)}`
+  const metodeLabel = usedMissingZero
+    ? `Rata-rata dari ${pakets.length} paket (belum dikerjakan = 0)`
+    : 'Rata-rata dari paket yang sudah dikerjakan'
+  const printedAt = () => new Date().toLocaleString('id-ID', { dateStyle: 'long', timeStyle: 'short' })
+  const visibleLulus = visible.filter(r => r.lulus).length
+
   const exportExcel = () => {
-    const data = visible.map((r, i) => {
-      const obj: Record<string, string | number> = { No: i + 1, Nama: r.nama, Batch: r.batch || '-', Cabang: r.cabang || '-' }
-      pakets.forEach(p => { obj[p.title] = r.scores[p.id] ?? '-' })
-      obj['Paket Dikerjakan'] = `${r.done}/${r.total}`
-      obj['Nilai Akhir'] = r.average
-      obj['Status'] = r.lulus ? 'LULUS' : 'TIDAK LULUS'
-      return obj
-    })
-    const ws = XLSX.utils.json_to_sheet(data)
+    // Array of arrays (bukan objek) supaya judul paket yang kembar tidak saling menimpa.
+    const header = ['No', 'Nama', 'Batch', 'Cabang', ...pakets.map(p => p.title), 'Paket Dikerjakan', 'Nilai Akhir', 'Status']
+    const aoa: (string | number)[][] = [
+      ['Rekap Akumulasi Nilai'],
+      ['Kursus', courseTitle],
+      ['Nilai Lulus', usedPassing ?? ''],
+      ['Metode', metodeLabel],
+      ['Jumlah Kandidat', visible.length, 'Lulus', visibleLulus, 'Tidak Lulus', visible.length - visibleLulus],
+      ['Dicetak', printedAt()],
+      [],
+      header,
+      ...visible.map((r, i) => [
+        i + 1, r.nama, r.batch || '-', r.cabang || '-',
+        ...pakets.map(p => r.scores[p.id] ?? '-'),
+        `${r.done}/${r.total}`, r.average, r.lulus ? 'LULUS' : 'TIDAK LULUS',
+      ]),
+    ]
+    const ws = XLSX.utils.aoa_to_sheet(aoa)
+    ws['!cols'] = [
+      { wch: 5 }, { wch: 28 }, { wch: 18 }, { wch: 20 },
+      ...pakets.map(() => ({ wch: 14 })),
+      { wch: 16 }, { wch: 12 }, { wch: 14 },
+    ]
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, ws, 'Akumulasi')
-    const safe = courseTitle.replace(/[\\/:*?"<>|]/g, '').slice(0, 60)
-    XLSX.writeFile(wb, `Akumulasi Nilai - ${safe}.xlsx`)
+    XLSX.writeFile(wb, `${fileBase}.xlsx`)
+  }
+
+  const exportPdf = () => {
+    const pdf = buildAccumulationPdf({
+      courseTitle,
+      pakets,
+      rows: visible,
+      passing: usedPassing ?? 0,
+      metodeLabel,
+      printedAt: printedAt(),
+    })
+    pdf.save(`${fileBase}.pdf`)
   }
 
   return (
@@ -234,8 +270,14 @@ export default function CourseAccumulationModal({ courseId, courseTitle, pakets,
                     className="border border-[#dadce0] pl-8 pr-2 py-1.5 text-xs outline-none w-44 focus:border-[#1a73e8]" />
                 </div>
                 <button onClick={exportExcel} disabled={visible.length === 0}
+                  title="Unduh hasil (sesuai filter) sebagai Excel"
                   className="inline-flex items-center gap-1 border border-[#dadce0] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#137333] hover:bg-[#e6f4ea] disabled:opacity-50">
-                  <Download size={13} /> Excel
+                  <FileSpreadsheet size={13} /> Excel
+                </button>
+                <button onClick={exportPdf} disabled={visible.length === 0}
+                  title="Unduh hasil (sesuai filter) sebagai PDF"
+                  className="inline-flex items-center gap-1 border border-[#dadce0] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#c5221f] hover:bg-[#fce8e6] disabled:opacity-50">
+                  <Download size={13} /> PDF
                 </button>
               </div>
 

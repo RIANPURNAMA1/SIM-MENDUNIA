@@ -3,7 +3,8 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
   KeyRound,
-  MailCheck,
+  MessageCircle,
+  UserCircle2,
   ShieldCheck,
   Clock,
   RefreshCw,
@@ -25,10 +26,14 @@ export default function ResetPassword() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
-  const [email, setEmail] = useState(searchParams.get("email") ?? "");
-  const [step, setStep] = useState<"otp" | "password">(searchParams.get("code") ? "password" : "otp");
-  const [code, setCode] = useState(searchParams.get("code") ?? "");
+  const phone = searchParams.get("phone") ?? "";
+  const [maskedPhone, setMaskedPhone] = useState(searchParams.get("to") ?? "");
+  const [step, setStep] = useState<"otp" | "password">("otp");
+  const [code, setCode] = useState("");
   const [token, setToken] = useState("");
+  // Akun yang memakai nomor ini (dikirim server setelah OTP benar).
+  const [accounts, setAccounts] = useState<{ id: number; name: string; email: string | null; role: string }[]>([]);
+  const [selectedUserId, setSelectedUserId] = useState<number | null>(null);
   const [attemptsLeft, setAttemptsLeft] = useState<number | null>(null);
   const [cooldown, setCooldown] = useState(RESEND_COOLDOWN);
 
@@ -56,6 +61,12 @@ export default function ResetPassword() {
   }, [step]);
 
   const allMet = PASSWORD_REQUIREMENTS.every((r) => r.test(password));
+  const needPickAccount = accounts.length > 1;
+
+  // Tanpa nomor WhatsApp halaman ini tidak bisa dipakai: kembali ke Lupa Kata Sandi.
+  useEffect(() => {
+    if (!phone) navigate("/forgot-password", { replace: true });
+  }, [phone, navigate]);
 
   const handleOtpChange = (value: string, index: number) => {
     const clean = value.replace(/\D/g, "");
@@ -112,8 +123,11 @@ export default function ResetPassword() {
 
     setIsSubmitting(true);
     try {
-      const res = await api.post("/auth/verify-otp", { email, code });
+      const res = await api.post("/auth/verify-otp", { phone, code });
       setToken(res.data.token);
+      const list = res.data.accounts ?? [];
+      setAccounts(list);
+      setSelectedUserId(list.length === 1 ? list[0].id : null);
       setStep("password");
     } catch (err: any) {
       setError(
@@ -137,8 +151,9 @@ export default function ResetPassword() {
     setInfo("");
     setIsResending(true);
     try {
-      const res = await api.post("/auth/forgot-password", { email });
+      const res = await api.post("/auth/forgot-password", { phone });
       setInfo(res.data.message);
+      if (res.data.masked_phone) setMaskedPhone(res.data.masked_phone);
       setCooldown(RESEND_COOLDOWN);
       setDevCode(res.data.dev_code ?? "");
       setAttemptsLeft(null);
@@ -160,6 +175,11 @@ export default function ResetPassword() {
       return;
     }
 
+    if (needPickAccount && !selectedUserId) {
+      setError("Pilih akun yang ingin direset password-nya.");
+      return;
+    }
+
     const unmet = PASSWORD_REQUIREMENTS.filter((r) => !r.test(password));
     if (unmet.length > 0) {
       setError(
@@ -172,7 +192,8 @@ export default function ResetPassword() {
     try {
       const res = await api.post("/auth/reset-password", {
         token,
-        email,
+        phone,
+        user_id: selectedUserId ?? undefined,
         password,
         password_confirmation: passwordConfirmation,
       });
@@ -197,7 +218,7 @@ export default function ResetPassword() {
           <div className="p-8">
             <div className="w-14 h-14 rounded-2xl bg-[#0E6187]/10 flex items-center justify-center mb-5">
               {step === "otp" ? (
-                <MailCheck size={26} className="text-[#0E6187]" />
+                <MessageCircle size={26} className="text-[#0E6187]" />
               ) : (
                 <ShieldCheck size={26} className="text-[#0E6187]" />
               )}
@@ -224,9 +245,10 @@ export default function ResetPassword() {
             <p className="text-sm text-[#606770] mb-6">
               {step === "otp" ? (
                 <>
-                  Kami kirim kode 6 digit ke{" "}
-                  <span className="font-semibold text-[#1c1e21]">{email}</span>. Masukkan kode
-                  tersebut untuk melanjutkan.
+                  Kami kirim kode 6 digit lewat WhatsApp ke{" "}
+                  <span className="font-semibold text-[#1c1e21]">
+                    {maskedPhone || "nomor yang Anda masukkan"}
+                  </span>. Masukkan kode tersebut untuk melanjutkan.
                 </>
               ) : (
                 "Password baru minimal 8 karakter dan harus memenuhi ketentuan di bawah."
@@ -331,6 +353,50 @@ export default function ResetPassword() {
               </form>
             ) : (
               <form onSubmit={savePassword} className="flex flex-col gap-4">
+                {needPickAccount && (
+                  <div>
+                    <label className="block text-sm font-semibold text-[#1c1e21] mb-1">
+                      Pilih akun
+                    </label>
+                    <p className="text-[12px] text-[#606770] mb-2">
+                      Nomor ini terdaftar di {accounts.length} akun. Pilih akun yang ingin direset.
+                    </p>
+                    <div className="flex flex-col gap-2">
+                      {accounts.map((a) => {
+                        const active = selectedUserId === a.id;
+                        return (
+                          <button
+                            key={a.id}
+                            type="button"
+                            onClick={() => { setSelectedUserId(a.id); setError(""); }}
+                            aria-pressed={active}
+                            className={`flex items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors ${
+                              active
+                                ? "border-[#0E6187] bg-[#0E6187]/5 ring-1 ring-[#0E6187]"
+                                : "border-[#dddfe2] bg-white hover:border-[#0E6187]/50"
+                            }`}
+                          >
+                            <UserCircle2 size={22} className={active ? "text-[#0E6187]" : "text-[#8d949e]"} />
+                            <span className="min-w-0 flex-1">
+                              <span className="block text-sm font-bold text-[#1c1e21] truncate">{a.name}</span>
+                              <span className="block text-[12px] text-[#606770] truncate">
+                                {a.email}{a.role ? ` · ${a.role}` : ""}
+                              </span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {accounts.length === 1 && (
+                  <p className="-mt-2 text-[12px] text-[#606770]">
+                    Akun: <span className="font-semibold text-[#1c1e21]">{accounts[0].name}</span>
+                    {accounts[0].email ? ` (${accounts[0].email})` : ""}
+                  </p>
+                )}
+
                 <div className="relative">
                   <input
                     type={showPassword ? "text" : "password"}
@@ -338,7 +404,7 @@ export default function ResetPassword() {
                     onChange={(e) => setPassword(e.target.value)}
                     required
                     minLength={8}
-                    autoFocus
+                    autoFocus={!needPickAccount}
                     placeholder="Password Baru"
                     className="w-full h-[52px] px-4 text-[17px] bg-[#f5f6f7] border border-[#dddfe2] rounded-lg focus:outline-none focus:border-[#0E6187] focus:ring-1 focus:ring-[#0E6187] text-[#1c1e21] placeholder-[#8d949e]"
                   />
@@ -383,7 +449,7 @@ export default function ResetPassword() {
 
                 <button
                   type="submit"
-                  disabled={isSubmitting || !allMet}
+                  disabled={isSubmitting || !allMet || (needPickAccount && !selectedUserId)}
                   className="w-full bg-[#0E6187] text-white font-bold text-[18px] py-3 rounded-lg hover:bg-[#1a5e6f] transition-colors flex justify-center items-center gap-2 h-[48px] disabled:opacity-70 disabled:cursor-not-allowed"
                 >
                   {isSubmitting ? (

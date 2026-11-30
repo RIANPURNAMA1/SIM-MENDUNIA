@@ -4,7 +4,7 @@ import {
   BookOpen, Plus, FileText, X, Image as ImageIcon, Download, Trash2,
   ChevronRight, ArrowLeft, Layers, Search, Video, GripVertical, Edit3,
   ChevronUp, ChevronDown, Upload, FolderOpen, ListChecks, Eye, Trophy, Users, History, HelpCircle, Check, Lock, Activity, Volume2, CalendarCheck, PlayCircle,
-  ShieldCheck,
+  ShieldCheck, Calculator,
 } from 'lucide-react'
 import ReactQuill from 'react-quill-new'
 import 'react-quill-new/dist/quill.snow.css'
@@ -14,6 +14,7 @@ import { getYouTubeEmbedUrl } from '../../utils/youtube'
 import { cleanQuillHtml } from '../../utils/quillHtml'
 import Swal from 'sweetalert2'
 import KaryawanBottomNav from '../../components/KaryawanBottomNav'
+import CourseAccumulationModal from '../../components/CourseAccumulationModal'
 import GuruPaketSoal from './GuruPaketSoal'
 import GuruMateriBank from './GuruMateriBank'
 import LessonMediaFields, { LessonSlideItem } from '../../components/LessonMediaFields'
@@ -152,6 +153,7 @@ export default function GuruLMS() {
   const [courseLessons, setCourseLessons] = useState<Lesson[]>([])
   const [courseFiles, setCourseFiles] = useState<CourseFile[]>([])
   const [coursePakets, setCoursePakets] = useState<CoursePaket[]>([])
+  const [showAkumulasi, setShowAkumulasi] = useState(false)
   const [activeTab, setActiveTab] = useState<TabType>('lessons')
   const [detailLoading, setDetailLoading] = useState(false)
 
@@ -773,7 +775,7 @@ export default function GuruLMS() {
         {/* Header */}
         <div className="bg-white border-b border-gray-200 sticky top-0 z-30">
           <div className="max-w-5xl mx-auto px-4 py-3">
-            <button onClick={() => { setSelectedCourse(null); setCourseLessons([]); setCourseFiles([]); setCoursePakets([]) }}
+            <button onClick={() => { setSelectedCourse(null); setCourseLessons([]); setCourseFiles([]); setCoursePakets([]); setShowAkumulasi(false) }}
               className="flex items-center gap-1.5 text-xs font-semibold text-gray-400 hover:text-gray-700 transition-colors mb-2">
               <ArrowLeft size={14} /> Kembali ke Daftar Kursus
             </button>
@@ -1068,7 +1070,16 @@ export default function GuruLMS() {
                   <h3 className="text-sm font-bold text-gray-800 flex items-center gap-2">
                     <Trophy size={15} className="text-[#0069b0]" /> Quiz Kursus
                   </h3>
-                  <span className="text-[11px] font-semibold text-gray-400">{coursePakets.length} paket</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-semibold text-gray-400">{coursePakets.length} paket</span>
+                    {(canManage || selectedCourse.full_access) && coursePakets.length > 0 && (
+                      <button onClick={() => setShowAkumulasi(true)}
+                        title="Gabungkan nilai semua paket soal & tentukan lulus / tidak lulus"
+                        className="flex items-center gap-1.5 text-[11px] font-bold text-[#0069b0] bg-[#0069b0]/[0.08] px-3 py-1.5 rounded-lg hover:bg-[#0069b0]/[0.14] transition-colors">
+                        <Calculator size={12} /> Akumulasi Nilai
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {qLoading && (
@@ -1637,6 +1648,16 @@ export default function GuruLMS() {
               </div>
             </div>
           </div>
+        )}
+
+        {showAkumulasi && (
+          <CourseAccumulationModal
+            courseId={selectedCourse.id}
+            courseTitle={selectedCourse.title}
+            pakets={coursePakets.map(p => ({ id: p.id, title: p.title }))}
+            fetchResults={(id) => guruQuizApi.results(id)}
+            onClose={() => setShowAkumulasi(false)}
+          />
         )}
 
         <KaryawanBottomNav

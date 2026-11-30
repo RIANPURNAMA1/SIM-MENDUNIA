@@ -10,6 +10,7 @@ class PasswordResetOtp extends Model
 
     protected $fillable = [
         'email',
+        'phone',
         'code_hash',
         'verified_token',
         'verified_at',

@@ -436,10 +436,9 @@ export default function GuruPenilaianHarian() {
                             <input
                               type="number"
                               min="0"
-                              max="200"
                               value={scoreInputs[comp.id] ?? ''}
                               onChange={e => setScoreInputs(prev => ({ ...prev, [comp.id]: e.target.value }))}
-                              placeholder="0-200"
+                              placeholder="Nilai"
                               className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-[#0069b0] focus:outline-none focus:ring-1 focus:ring-[#0069b0]"
                             />
                           </div>

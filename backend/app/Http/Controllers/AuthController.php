@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Mail\ResetPasswordOtpMail;
+use App\Services\WhatsAppService;
 use App\Models\PasswordResetOtp;
 use App\Models\User;
 use App\Models\LoginLog;
@@ -10,7 +10,6 @@ use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Str;
 
@@ -207,103 +206,108 @@ class AuthController extends Controller
     }
 
     /**
-     * Kirim kode OTP 6 digit ke email pengguna (langkah 1).
-     * Tidak membocorkan apakah email terdaftar (selalu pesan sukses yang sama).
+     * Lupa password langkah 1: kirim kode OTP 6 digit ke nomor WhatsApp.
+     * Akun dikenali dari nomor WhatsApp yang terdaftar (profil user, data
+     * siswa, data guru, atau data pendaftaran). Pesan sukses selalu sama
+     * supaya tidak membocorkan apakah sebuah nomor terdaftar.
      */
     public function forgotPasswordApi(Request $request)
     {
         $request->validate([
-            'email' => 'required|email|max:191',
+            'phone' => 'required|string|max:30',
         ]);
 
-        $message = 'Jika email tersebut terdaftar, kode OTP reset password sudah kami kirim ke inbox Anda.';
+        $phone = $this->normalizePhone($request->phone);
+        if (!$phone) {
+            return response()->json([
+                'message' => 'Nomor WhatsApp tidak valid. Gunakan format 08xxxxxxxxxx.',
+            ], 422);
+        }
+
+        $message = 'Jika nomor WhatsApp tersebut terdaftar, kode OTP reset password sudah kami kirim ke WhatsApp Anda.';
         $expireMinutes = 10;
         $cooldownSeconds = 60;
+        $masked = $this->maskPhone($phone);
 
-        $user = User::where('email', $request->email)->first();
-
-        if (!$user) {
-            return response()->json(['message' => $message]);
-        }
-
-        if (in_array($user->role, ['MANAGER', 'HR'])) {
-            return response()->json([
-                'message' => 'Akun Manager dan HR tidak dapat direset melalui fitur ini. Hubungi administrator.',
-            ], 403);
-        }
-
-        $last = PasswordResetOtp::where('email', $user->email)->latest()->first();
+        $last = PasswordResetOtp::where('phone', $phone)->latest()->first();
         if ($last && $last->created_at && $last->created_at->addSeconds($cooldownSeconds)->isFuture()) {
             $wait = max(1, (int) ceil(now()->diffInSeconds($last->created_at->addSeconds($cooldownSeconds))));
 
-            $payload = ['message' => $message, 'cooldown' => $wait];
-            if (app()->environment('local')) {
-                $payload['dev_code'] = 'throttled';
-            }
+            return response()->json([
+                'message' => "Tunggu {$wait} detik sebelum meminta kode baru.",
+                'cooldown' => $wait,
+            ], 429);
+        }
 
-            return response()->json($payload, 429);
+        $users = $this->usersByPhone($phone);
+        if ($users->isEmpty()) {
+            return response()->json(['message' => $message, 'masked_phone' => $masked]);
         }
 
         $code = (string) random_int(100000, 999999);
 
-        PasswordResetOtp::where('email', $user->email)->delete();
-
+        PasswordResetOtp::where('phone', $phone)->delete();
         PasswordResetOtp::create([
-            'email' => $user->email,
+            'phone' => $phone,
+            'email' => $users->count() === 1 ? $users->first()->email : null,
             'code_hash' => Hash::make($code),
             'attempts' => 0,
             'expires_at' => now()->addMinutes($expireMinutes),
         ]);
 
-        $resetUrl = rtrim(config('app.frontend_url', config('app.url')), '/')
-            . '/reset-password?email=' . urlencode($user->email)
-            . '&code=' . $code;
+        $appName = config('app.name');
+        $nama = $users->count() === 1 ? ($users->first()->name ?: 'Pengguna') : 'Pengguna';
+        $text = "*Kode OTP Reset Password*\n\n"
+            . "Halo {$nama},\n\n"
+            . "Kode OTP untuk reset password akun {$appName} Anda:\n\n"
+            . "*{$code}*\n\n"
+            . "Berlaku {$expireMinutes} menit dan hanya bisa dipakai 1 kali. "
+            . "JANGAN bagikan kode ini kepada siapa pun, termasuk yang mengaku sebagai admin.\n\n"
+            . "Jika Anda tidak meminta reset password, abaikan pesan ini.";
 
+        $sent = false;
         try {
-            Mail::to($user->email)->send(new ResetPasswordOtpMail(
-                nama: $user->name ?? 'Pengguna',
-                code: $code,
-                expireMinutes: $expireMinutes,
-                link: $resetUrl,
-            ));
+            $sent = (bool) app(WhatsAppService::class)->sendMessage($phone, $text);
         } catch (\Throwable $e) {
             report($e);
-            PasswordResetOtp::where('email', $user->email)->delete();
-
-            if (app()->environment('local')) {
-                return response()->json([
-                    'message' => $message,
-                    'mail_error' => $e->getMessage(),
-                    'dev_code' => $code,
-                ]);
-            }
-
-            return response()->json(['message' => 'Gagal mengirim email OTP. Silakan coba lagi beberapa saat lagi.'], 500);
         }
 
-        $payload = ['message' => $message, 'expire_minutes' => $expireMinutes];
+        if (!$sent) {
+            PasswordResetOtp::where('phone', $phone)->delete();
+
+            $fail = ['message' => 'Gagal mengirim kode OTP ke WhatsApp. Silakan coba lagi beberapa saat lagi atau hubungi admin.'];
+            if (app()->environment('local')) {
+                $fail['dev_code'] = $code;
+            }
+
+            return response()->json($fail, 500);
+        }
+
+        $payload = ['message' => $message, 'expire_minutes' => $expireMinutes, 'masked_phone' => $masked];
         if (app()->environment('local')) {
             $payload['dev_code'] = $code;
-            $payload['dev_reset_url'] = $resetUrl;
         }
 
         return response()->json($payload);
     }
 
     /**
-     * Verifikasi kode OTP -> terbitkan token reset sementara (langkah 2).
+     * Lupa password langkah 2: verifikasi OTP -> token reset sementara.
+     * Setelah OTP terbukti benar, daftar akun yang memakai nomor ini ikut
+     * dikirim supaya pengguna bisa memilih akun bila nomornya dipakai >1 akun.
      */
     public function verifyOtpApi(Request $request)
     {
         $request->validate([
-            'email' => 'required|email|max:191',
+            'phone' => 'required|string|max:30',
             'code' => 'required|digits:6',
         ]);
 
-        $otp = PasswordResetOtp::where('email', $request->email)
-            ->whereNull('verified_at')
-            ->latest()
-            ->first();
+        $phone = $this->normalizePhone($request->phone);
+
+        $otp = $phone
+            ? PasswordResetOtp::where('phone', $phone)->whereNull('verified_at')->latest()->first()
+            : null;
 
         if (!$otp) {
             return response()->json(['message' => 'Kode OTP tidak ditemukan. Silakan minta kode baru.'], 422);
@@ -333,41 +337,45 @@ class AuthController extends Controller
             'expires_at' => now()->addMinutes(15),
         ]);
 
+        $accounts = $this->usersByPhone($phone)->map(fn (User $u) => [
+            'id' => (int) $u->id,
+            'name' => $u->name,
+            'email' => $this->maskEmail($u->email),
+            'role' => $u->role,
+        ])->values();
+
         return response()->json([
             'message' => 'Kode OTP benar. Silakan buat password baru.',
             'token' => $token,
+            'accounts' => $accounts,
         ]);
     }
 
     /**
-     * Konsumsi token hasil verifikasi OTP lalu simpan password baru (langkah 3).
+     * Lupa password langkah 3: konsumsi token hasil verifikasi OTP lalu
+     * simpan password baru untuk akun yang dipilih (wajib bila nomor
+     * dipakai lebih dari satu akun).
      */
     public function resetPasswordApi(Request $request)
     {
         $request->validate([
             'token' => 'required|string',
-            'email' => 'required|email',
+            'phone' => 'required|string|max:30',
+            'user_id' => 'nullable|integer',
             'password' => ['required', 'confirmed', 'min:8', 'regex:/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*]).+$/'],
         ], [
             'password.regex' => 'Password harus mengandung minimal satu huruf kecil, satu huruf besar, satu angka, dan satu simbol (! @ # $ % ^ & *)',
         ]);
 
-        $user = User::where('email', $request->email)->first();
-        if (!$user) {
-            return response()->json(['message' => 'Email tidak terdaftar.'], 404);
-        }
+        $phone = $this->normalizePhone($request->phone);
 
-        if (in_array($user->role, ['MANAGER', 'HR'])) {
-            return response()->json([
-                'message' => 'Akun Manager dan HR tidak dapat direset melalui fitur ini. Hubungi administrator.',
-            ], 403);
-        }
-
-        $otp = PasswordResetOtp::where('email', $user->email)
-            ->where('verified_token', $request->token)
-            ->whereNotNull('verified_at')
-            ->latest()
-            ->first();
+        $otp = $phone
+            ? PasswordResetOtp::where('phone', $phone)
+                ->where('verified_token', $request->token)
+                ->whereNotNull('verified_at')
+                ->latest()
+                ->first()
+            : null;
 
         if (!$otp) {
             return response()->json([
@@ -381,6 +389,26 @@ class AuthController extends Controller
             return response()->json([
                 'message' => 'Sesi reset sudah kedaluwarsa. Silakan minta kode OTP baru.',
             ], 422);
+        }
+
+        $users = $this->usersByPhone($phone);
+        if ($users->isEmpty()) {
+            return response()->json(['message' => 'Akun untuk nomor ini tidak ditemukan.'], 404);
+        }
+
+        if ($users->count() > 1 && !$request->filled('user_id')) {
+            return response()->json([
+                'message' => 'Nomor ini terdaftar di beberapa akun. Pilih akun yang ingin direset.',
+                'need_account' => true,
+            ], 400);
+        }
+
+        $user = $request->filled('user_id')
+            ? $users->firstWhere('id', (int) $request->user_id)
+            : $users->first();
+
+        if (!$user) {
+            return response()->json(['message' => 'Akun yang dipilih tidak sesuai dengan nomor WhatsApp ini.'], 403);
         }
 
         $user->forceFill([
@@ -399,6 +427,98 @@ class AuthController extends Controller
         return response()->json([
             'message' => 'Password berhasil diubah. Silakan login dengan password baru Anda.',
         ]);
+    }
+
+    /**
+     * Normalisasi nomor ke format 62xxxxxxxxx (hanya digit). Null bila tidak valid.
+     */
+    private function normalizePhone(?string $raw): ?string
+    {
+        $digits = preg_replace('/\D/', '', (string) $raw);
+        if ($digits === '') {
+            return null;
+        }
+        if (str_starts_with($digits, '0')) {
+            $digits = '62' . substr($digits, 1);
+        } elseif (str_starts_with($digits, '8')) {
+            $digits = '62' . $digits;
+        }
+
+        return (str_starts_with($digits, '62') && strlen($digits) >= 10 && strlen($digits) <= 15)
+            ? $digits
+            : null;
+    }
+
+    /**
+     * Semua akun yang nomor WhatsApp-nya cocok, dicari di profil user, data
+     * siswa, data guru dan data pendaftaran. Akun Manager/HR dikecualikan
+     * (tidak boleh direset lewat fitur ini).
+     */
+    private function usersByPhone(string $phone): \Illuminate\Support\Collection
+    {
+        // Prefilter SQL memakai 9 digit terakhir (format tersimpan beragam:
+        // 08.., 62.., +62 8.., dengan spasi/strip), lalu dicocokkan persis di PHP.
+        $tail = substr($phone, -9);
+        $clean = fn (string $col) => "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE({$col}, ' ', ''), '-', ''), '+', ''), '.', ''), '(', ''), ')', '')";
+        $match = fn ($num) => $this->normalizePhone($num) === $phone;
+
+        $ids = collect();
+
+        User::whereRaw($clean('no_hp') . ' LIKE ?', ['%' . $tail])
+            ->get(['id', 'no_hp'])
+            ->each(function ($u) use (&$ids, $match) {
+                if ($match($u->no_hp)) $ids->push((int) $u->id);
+            });
+
+        $sources = [
+            [\App\Models\Siswa::class, 'no_hp'],
+            [\App\Models\Guru::class, 'no_hp'],
+            [\App\Models\Pendaftar::class, 'telepon'],
+        ];
+        foreach ($sources as [$model, $col]) {
+            $model::whereNotNull('user_id')
+                ->whereRaw($clean($col) . ' LIKE ?', ['%' . $tail])
+                ->get(['user_id', $col])
+                ->each(function ($row) use (&$ids, $match, $col) {
+                    if ($match($row->{$col})) $ids->push((int) $row->user_id);
+                });
+        }
+
+        $ids = $ids->unique()->values();
+        if ($ids->isEmpty()) {
+            return collect();
+        }
+
+        return User::whereIn('id', $ids)
+            ->whereNotIn('role', ['MANAGER', 'HR'])
+            ->orderBy('name')
+            ->get();
+    }
+
+    /** 6281234567890 -> 0812****890 (untuk ditampilkan ke pengguna). */
+    private function maskPhone(string $phone): string
+    {
+        $digits = preg_replace('/\D/', '', $phone);
+        if (str_starts_with($digits, '62')) {
+            $digits = '0' . substr($digits, 2);
+        }
+        if (strlen($digits) <= 7) {
+            return $digits;
+        }
+
+        return substr($digits, 0, 4) . str_repeat('*', strlen($digits) - 7) . substr($digits, -3);
+    }
+
+    /** rianpurnama@gmail.com -> ri*********@gmail.com */
+    private function maskEmail(?string $email): ?string
+    {
+        if (!$email || !str_contains($email, '@')) {
+            return $email;
+        }
+        [$local, $domain] = explode('@', $email, 2);
+        $keep = min(2, strlen($local));
+
+        return substr($local, 0, $keep) . str_repeat('*', max(1, strlen($local) - $keep)) . '@' . $domain;
     }
 
     public function logoutApi(Request $request)

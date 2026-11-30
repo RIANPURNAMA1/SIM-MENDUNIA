@@ -718,7 +718,7 @@ class PenilaianController extends Controller
             'tanggal' => 'required|date',
             'scores' => 'required|array',
             'scores.*.component_id' => 'required|exists:assessment_components,id',
-            'scores.*.nilai' => 'nullable|numeric|min:0|max:200',
+            'scores.*.nilai' => 'nullable|numeric|min:0|max:9999999999',
         ]);
 
         $user = auth()->user();
