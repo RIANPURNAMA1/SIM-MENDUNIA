@@ -155,9 +155,6 @@
             <div class="sidebar-submenu {{ request()->is('pengaturan*') ? 'open' : '' }}">
                 <a href="/pengaturan" class="sidebar-sub-link {{ request()->is('pengaturan') ? 'active' : '' }}"><i
                         class="ph ph-user-gear"></i> Manajemen Akun</a>
-                <a href="/pengaturan-shift"
-                    class="sidebar-sub-link {{ request()->is('pengaturan-shift*') ? 'active' : '' }}"><i
-                        class="ph ph-timer"></i> Pengaturan Shift</a>
                 <a href="/pengaturan-wa"
                     class="sidebar-sub-link {{ request()->is('pengaturan-wa') ? 'active' : '' }}"><i
                         class="ph ph-whatsapp-logo"></i> Notifikasi WA</a>

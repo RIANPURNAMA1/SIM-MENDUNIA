@@ -36,7 +36,6 @@ use App\Http\Controllers\AiChatController;
 use App\Http\Controllers\Absensi\AbsensiSiswaController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\PengaturanController;
-use App\Http\Controllers\PengaturanShiftController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\ProductCategoryController;
@@ -363,12 +362,6 @@ Route::prefix('penilaian')->middleware('auth:sanctum')->group(function () {
     Route::post('/student-assessment/delete', [PenilaianController::class, 'apiDeleteStudentAssessment']);
     Route::put('/{id}', [PenilaianController::class, 'apiUpdate']);
     Route::delete('/{id}', [PenilaianController::class, 'apiDestroy']);
-});
-
-// Pengaturan Shift
-Route::prefix('pengaturan-shift')->group(function () {
-    Route::get('/', [PengaturanShiftController::class, 'apiIndex']);
-    Route::post('/', [PengaturanShiftController::class, 'apiUpdate']);
 });
 
 // Pengaturan WA

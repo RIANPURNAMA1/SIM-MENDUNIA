@@ -300,11 +300,6 @@ export const companyProfileApi = {
   }),
 }
 
-export const pengaturanShiftApi = {
-  get: () => api.get('/pengaturan-shift'),
-  update: (data: { shift_mode: string }) => api.post('/pengaturan-shift', data),
-}
-
 export const pengaturanWaApi = {
   get: () => api.get('/pengaturan-wa'),
   update: (data: { settings: Record<string, { is_enabled: boolean; value?: string | null }> }) => api.post('/pengaturan-wa', data),

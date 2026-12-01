@@ -21,7 +21,6 @@ use App\Http\Controllers\KaryawanController;
 use App\Http\Controllers\LemburController;
 use App\Http\Controllers\MonitoringController;
 use App\Http\Controllers\PengaturanController;
-use App\Http\Controllers\PengaturanShiftController;
 use App\Http\Controllers\PenilaianController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\ShiftController;
@@ -192,8 +191,6 @@ Route::middleware(['auth', 'role:HR,MANAGER'])->group(function () {
     Route::post('/pengaturan-wa', [PengaturanController::class, 'update'])->name('pengaturan-wa.update');
 
     // Pengaturan Shift Mode
-    Route::get('/pengaturan-shift', [PengaturanShiftController::class, 'index'])->name('pengaturan-shift.index');
-    Route::post('/pengaturan-shift', [PengaturanShiftController::class, 'update'])->name('pengaturan-shift.update');
 
     // Manajemen Akun Admin (HR / MANAGER)
     Route::get('/pengaturan', [UserController::class, 'index'])->name('pengaturan.index');

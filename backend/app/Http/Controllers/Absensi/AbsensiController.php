@@ -95,32 +95,8 @@ class AbsensiController extends Controller
             ->first();
 
         $userShifts = collect();
-        $shiftMode = \App\Models\PengaturanShift::getMode();
-
-        if ($shiftMode === 'fixed') {
-            if ($user->shift_ids && is_array($user->shift_ids) && count($user->shift_ids) > 0) {
-                $userShifts = \App\Models\Shift::whereIn('id', $user->shift_ids)->get();
-            } elseif ($user->shift) {
-                $userShifts = collect([$user->shift]);
-            }
-        } else {
-            $todayDate = now()->toDateString();
-            $shiftJadwals = ShiftJadwal::where('user_id', $user->id)
-                ->where('tanggal', $todayDate)
-                ->with('shift')
-                ->get();
-            if ($shiftJadwals->isNotEmpty()) {
-                $userShifts = $shiftJadwals->pluck('shift')->filter();
-            }
-
-            if ($userShifts->isEmpty()) {
-                if ($user->shift_ids && is_array($user->shift_ids) && count($user->shift_ids) > 0) {
-                    $userShifts = \App\Models\Shift::whereIn('id', $user->shift_ids)->get();
-                } elseif ($user->shift) {
-                    $userShifts = collect([$user->shift]);
-                }
-            }
-        }
+        $userShifts = app(\App\Services\ShiftResolutionService::class)
+            ->shiftsForUser($user, now()->toDateString());
 
         $siswaKelasSensei = collect();
         $siswaRecord = null;

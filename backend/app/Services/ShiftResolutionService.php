@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Models\PengaturanShift;
 use App\Models\Shift;
 use App\Models\ShiftJadwal;
 use App\Models\User;
@@ -13,18 +12,16 @@ use Illuminate\Support\Collection;
 class ShiftResolutionService
 {
     /**
-     * Daftar shift milik user pada tanggal tertentu, mengikuti mode shift yang aktif:
-     * - fixed  : dari shift_ids / shift_id pada data karyawan
-     * - jadwal : dari tabel shift_jadwal (per tanggal), fallback ke shift tetap
+     * Daftar shift milik user pada tanggal tertentu:
+     * - ada jadwal di shift_jadwal untuk tanggal itu -> pakai jadwal
+     * - tidak ada -> shift tetap dari shift_ids / shift_id pada data karyawan
      */
     public function shiftsForUser(User $user, ?string $tanggal = null): Collection
     {
         $tanggal = $tanggal ?? Carbon::today()->toDateString();
 
-        if (PengaturanShift::getMode() === 'fixed') {
-            return $this->fixedShifts($user);
-        }
-
+        // Hybrid per karyawan: jika ada jadwal pada tanggal ini, jadwal dipakai (karyawan shift bergilir).
+        // Jika tidak ada jadwal, jatuh ke shift tetap (karyawan shift tetap).
         $jadwals = ShiftJadwal::where('user_id', $user->id)
             ->where('tanggal', $tanggal)
             ->with('shift')

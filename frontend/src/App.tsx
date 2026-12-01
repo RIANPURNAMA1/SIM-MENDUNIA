@@ -16,6 +16,7 @@ import Cabang from './pages/Karyawan/Cabang'
 import Shift from './pages/Karyawan/Shift'
 import JadwalShift from './pages/Karyawan/JadwalShift'
 import DaftarUser from './pages/Karyawan/DaftarUser'
+import { WithKehadiranTabs } from './components/KehadiranTabs'
 import DataKehadiran from './pages/Absensi/DataKehadiran'
 import DataKehadiranKhusus from './pages/Absensi/DataKehadiranKhusus'
 import IzinCuti from './pages/Karyawan/IzinCuti'
@@ -42,7 +43,6 @@ import EvaluasiInstruktur from './pages/Siswa/EvaluasiInstruktur'
 import AiChat from './pages/AiChat'
 import LogLogin from './pages/LogLogin'
 import Pengaturan from './pages/Pengaturan/Pengaturan'
-import PengaturanShift from './pages/Karyawan/PengaturanShift'
 import PengaturanWa from './pages/Pengaturan/PengaturanWa'
 import WaGateway from './pages/Pengaturan/WaGateway'
 import CompanyProfile from './pages/Pengaturan/CompanyProfile'
@@ -163,7 +163,6 @@ const HR_ALLOWED_PATHS = [
   '/shift',
   '/jadwal-shift',
   '/daftar-user',
-  '/pengaturan-shift',
   '/pengaturan',
   '/pengaturan-perusahaan',
   '/data-kehadiran',
@@ -1294,7 +1293,7 @@ function AppRoutes() {
         element={
           <ProtectedRoute>
             <DashboardLayout>
-              <RekapAbsensi />
+              <WithKehadiranTabs><RekapAbsensi /></WithKehadiranTabs>
             </DashboardLayout>
           </ProtectedRoute>
         }
@@ -1304,7 +1303,7 @@ function AppRoutes() {
         element={
           <ProtectedRoute>
             <DashboardLayout>
-              <RekapKehadiranSensei />
+              <WithKehadiranTabs><RekapKehadiranSensei /></WithKehadiranTabs>
             </DashboardLayout>
           </ProtectedRoute>
         }
@@ -1356,18 +1355,18 @@ function AppRoutes() {
                 <Route path="/shift" element={<Shift />} />
                 <Route path="/jadwal-shift" element={<JadwalShift />} />
                 <Route path="/daftar-user" element={<DaftarUser />} />
-                <Route path="/data-kehadiran" element={<DataKehadiran />} />
-                <Route path="/data-kehadiran-khusus" element={<DataKehadiranKhusus />} />
+                <Route path="/data-kehadiran" element={<WithKehadiranTabs><DataKehadiran /></WithKehadiranTabs>} />
+                <Route path="/data-kehadiran-khusus" element={<WithKehadiranTabs><DataKehadiranKhusus /></WithKehadiranTabs>} />
                 <Route path="/izin-cuti" element={<IzinCuti />} />
                 <Route path="/approval-lembur" element={<ApprovalLembur />} />
                 <Route path="/hari-libur" element={<HariLibur />} />
-                <Route path="/rekap-absensi" element={<RekapAbsensi />} />
-                <Route path="/rekap-jadwal-shift" element={<RekapJadwalShift />} />
+                <Route path="/rekap-absensi" element={<WithKehadiranTabs><RekapAbsensi /></WithKehadiranTabs>} />
+                <Route path="/rekap-jadwal-shift" element={<WithKehadiranTabs><RekapJadwalShift /></WithKehadiranTabs>} />
                 <Route path="/monitoring-lokasi" element={<MonitoringLokasi />} />
                 <Route path="/data-agenda" element={<DataAgenda />} />
                 <Route path="/guru" element={<Guru />} />
-                <Route path="/rekap-kehadiran-sensei" element={<RekapKehadiranSensei />} />
-                <Route path="/data-kehadiran-sensei" element={<DataKehadiranSensei />} />
+                <Route path="/rekap-kehadiran-sensei" element={<WithKehadiranTabs><RekapKehadiranSensei /></WithKehadiranTabs>} />
+                <Route path="/data-kehadiran-sensei" element={<WithKehadiranTabs><DataKehadiranSensei /></WithKehadiranTabs>} />
                 <Route path="/kelas-sensei" element={<KelasSensei />} />
                 <Route path="/jadwal-level" element={<JadwalLevel />} />
                 <Route path="/siswa" element={<Siswa />} />
@@ -1405,7 +1404,6 @@ function AppRoutes() {
                 <Route path="/ai-chat" element={<AiChat />} />
                 <Route path="/log-login" element={<LogLogin />} />
                 <Route path="/pengaturan" element={<Pengaturan />} />
-                <Route path="/pengaturan-shift" element={<PengaturanShift />} />
                 <Route path="/pengaturan-wa" element={<PengaturanWa />} />
                 <Route path="/wa-gateway" element={<WaGateway />} />
                 <Route path="/pengaturan-perusahaan" element={<CompanyProfile />} />

@@ -59,6 +59,7 @@ interface NavChildItem {
   label: string;
   icon: string;
   href: string;
+  activeFor?: string[];
 }
 
 interface NavGroup {
@@ -195,11 +196,6 @@ const navItems: NavItem[] = [
       { label: "Shift Kerja", icon: "Timer", href: "/shift" },
       { label: "Jadwal Shift", icon: "CalendarPlus", href: "/jadwal-shift" },
       { label: "Daftar User", icon: "List", href: "/daftar-user" },
-      {
-        label: "Pengaturan Shift",
-        icon: "Settings",
-        href: "/pengaturan-shift",
-      },
       { label: "Manajemen Akun", icon: "UserCog", href: "/pengaturan" },
       {
         label: "Profil Perusahaan",
@@ -213,12 +209,18 @@ const navItems: NavItem[] = [
     label: "Manajemen Absensi",
     icon: "ClipboardCheck",
     children: [
-      { label: "Data Kehadiran", icon: "ClipboardList", href: "/data-kehadiran" },
-      { label: "Data Kehadiran Khusus", icon: "ClipboardCheck", href: "/data-kehadiran-khusus" },
-      { label: "Rekap Absensi", icon: "BarChart3", href: "/rekap-absensi" },
-      { label: "Rekap Jadwal Shift", icon: "CalendarRange", href: "/rekap-jadwal-shift" },
-      { label: "Rekap Kehadiran Sensei", icon: "BookOpen", href: "/rekap-kehadiran-sensei" },
-      { label: "Data Kehadiran Sensei", icon: "ClipboardList", href: "/data-kehadiran-sensei" },
+      {
+        label: "Data Kehadiran",
+        icon: "ClipboardList",
+        href: "/data-kehadiran",
+        activeFor: [
+          "/data-kehadiran-khusus",
+          "/rekap-absensi",
+          "/rekap-jadwal-shift",
+          "/rekap-kehadiran-sensei",
+          "/data-kehadiran-sensei",
+        ],
+      },
       { label: "Hari Libur", icon: "CalendarOff", href: "/hari-libur" },
       { label: "Izin / Cuti", icon: "FileText", href: "/izin-cuti" },
       { label: "Approval Lembur", icon: "Clock", href: "/approval-lembur" },
@@ -411,13 +413,16 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
     return () => clearInterval(interval);
   }, [isRestricted, isApprover]);
 
-  const isActive = (href: string) => {
+  const isActive = (href: string, activeFor: string[] = []) => {
     if (href === "/") return path === "/";
-    return path.startsWith(href);
+    return (
+      path.startsWith(href) ||
+      activeFor.some((p) => path === p || path.startsWith(p + "/"))
+    );
   };
 
   const isGroupActive = (group: NavGroup) =>
-    group.children.some((child) => isActive(child.href));
+    group.children.some((child) => isActive(child.href, child.activeFor));
 
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {
     const initial: Record<string, boolean> = {};
@@ -482,7 +487,7 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
             const Icon = iconMap[item.icon];
             if (!hasChildren) {
               const child = item as NavChildItem;
-              const active = isActive(child.href);
+              const active = isActive(child.href, child.activeFor);
               return (
                 <Link
                   key={item.label}
@@ -527,7 +532,7 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
                   <div className="ml-4 mr-1 mt-1 space-y-1 border-l border-slate-200 pl-3 py-1">
                     {group.children.map((child) => {
                       const ChildIcon = iconMap[child.icon];
-                      const active = isActive(child.href);
+                      const active = isActive(child.href, child.activeFor);
                       return (
                         <Link
                           key={child.label}
