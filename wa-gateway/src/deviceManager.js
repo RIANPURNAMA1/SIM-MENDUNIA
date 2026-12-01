@@ -6,6 +6,7 @@ import makeWASocket, {
   DisconnectReason,
   makeCacheableSignalKeyStore,
   Browsers,
+  fetchLatestBaileysVersion,
   isJidBroadcast,
   isJidStatusBroadcast,
 } from '@whiskeysockets/baileys'
@@ -350,7 +351,18 @@ class DeviceState {
 
     try {
       const { state, saveCreds } = await useMultiFileAuthState(sessionPath)
+      // Ambil versi WhatsApp Web terbaru; versi bawaan paket yang usang
+      // ditolak WhatsApp dengan error 405 (Connection Failure) sehingga QR tidak muncul.
+      let version
+      try {
+        const latest = await fetchLatestBaileysVersion()
+        version = latest.version
+      } catch (err) {
+        console.warn(`[device ${this.slug}] Gagal ambil versi WA terbaru, pakai bawaan:`, err.message)
+      }
+
       const socket = makeWASocket({
+        ...(version ? { version } : {}),
         logger: pinoLogger,
         browser: Browsers.appropriate('SIM Mendunia'),
         auth: {
