@@ -15,6 +15,15 @@ export const config = {
   gatewayToken: process.env.GATEWAY_TOKEN || 'mendunia-gateway-token',
   backendBaseUrl: (process.env.BACKEND_BASE_URL || 'http://localhost:8000').replace(/\/+$/, ''),
   backendWebhookSecret: process.env.BACKEND_WEBHOOK_SECRET || 'mendunia-gateway-secret',
+  // Override manual versi WhatsApp Web, format "2.3000.1056643362". Kosongkan = otomatis.
+  waVersion: (process.env.WA_VERSION || '')
+    .split('.')
+    .map((n) => Number.parseInt(n, 10))
+    .filter(Number.isFinite)
+    .slice(0, 3)
+    .length === 3
+    ? process.env.WA_VERSION.split('.').map((n) => Number.parseInt(n, 10))
+    : null,
   sessionDir: path.resolve(rootDir, process.env.SESSION_DIR || './sessions'),
   maxPayload: int(process.env.MAX_PAYLOAD, 1024 * 1024),
   send: {

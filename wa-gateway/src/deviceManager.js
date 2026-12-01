@@ -62,6 +62,48 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+let cachedVersion = null
+let cachedVersionAt = 0
+const VERSION_TTL_MS = 30 * 60 * 1000
+
+/**
+ * Tentukan versi klien WhatsApp Web yang dipakai Baileys.
+ * 1) WA_VERSION di .env (mis. "2.3000.1056643362") jika diisi,
+ * 2) client_revision live dari web.whatsapp.com (sumber kebenaran),
+ * 3) fetchLatestBaileysVersion() sebagai cadangan terakhir.
+ *
+ * fetchLatestBaileysVersion() membaca dari repo Baileys sehingga bisa
+ * ketinggalan dan memicu 405, makanya tidak dijadikan sumber utama.
+ */
+async function resolveWaVersion() {
+  if (config.waVersion) return config.waVersion
+  if (cachedVersion && Date.now() - cachedVersionAt < VERSION_TTL_MS) return cachedVersion
+
+  try {
+    const res = await fetch('https://web.whatsapp.com/sw.js', {
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+      signal: AbortSignal.timeout(10000),
+    })
+    const body = await res.text()
+    const match = body.match(/client_revision\\?":\s*(\d+)/)
+    if (match) {
+      cachedVersion = [2, 3000, Number(match[1])]
+      cachedVersionAt = Date.now()
+      return cachedVersion
+    }
+    console.warn('[gateway] client_revision tidak ditemukan di web.whatsapp.com/sw.js')
+  } catch (err) {
+    console.warn('[gateway] Gagal ambil versi dari web.whatsapp.com:', err.message)
+  }
+
+  try {
+    const { version } = await fetchLatestBaileysVersion()
+    return version
+  } catch {
+    return undefined
+  }
+}
+
 class DeviceManager {
   constructor() {
     this.devices = new Map()
@@ -351,19 +393,13 @@ class DeviceState {
 
     try {
       const { state, saveCreds } = await useMultiFileAuthState(sessionPath)
-      // Ambil versi WhatsApp Web terbaru; versi bawaan paket yang usang
-      // ditolak WhatsApp dengan error 405 (Connection Failure) sehingga QR tidak muncul.
-      let version
-      try {
-        const latest = await fetchLatestBaileysVersion()
-        version = latest.version
-      } catch (err) {
-        console.warn(`[device ${this.slug}] Gagal ambil versi WA terbaru, pakai bawaan:`, err.message)
-      }
+      // WhatsApp menolak versi klien yang usang dengan 405 (Connection Failure)
+      // sehingga QR tidak pernah muncul.
+      const version = await resolveWaVersion()
+      console.log(`[device ${this.slug}] Memakai versi WA ${version ? version.join('.') : '(bawaan Baileys)'}`)
 
       const socket = makeWASocket({
-        ...(version ? { version } : {}),
-        logger: pinoLogger,
+        ...(version ? { version } : {}),        logger: pinoLogger,
         browser: Browsers.appropriate('SIM Mendunia'),
         auth: {
           creds: state.creds,
