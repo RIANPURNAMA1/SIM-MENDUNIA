@@ -554,7 +554,14 @@ export default function LMS() {
   const [loading, setLoading] = useState(true)
   const [welcomeVideo, setWelcomeVideo] = useState<string | null>(null)
   const [welcomeVideoUrl, setWelcomeVideoUrl] = useState<string | null>(null)
-  const [activeCategory, setActiveCategory] = useState('all')
+  // 'berlangsung' = hanya kelas yang sedang berjalan (tampilan awal), 'all' = semua kelas,
+  // selain itu = nama kategori.
+  const [activeCategory, setActiveCategory] = useState('berlangsung')
+  const categoryTouchedRef = useRef(false)
+  const selectCategory = (cat: string) => {
+    categoryTouchedRef.current = true
+    setActiveCategory(cat)
+  }
   const [searchQuery, setSearchQuery] = useState('')
   const [currentPage, setCurrentPage] = useState(1)
   const ITEMS_PER_PAGE = 8
@@ -562,9 +569,18 @@ export default function LMS() {
     Array.from(new Set(courses.map(c => c.category?.name).filter((c): c is string => !!c))),
     [courses]
   )
-  const filteredCourses = (searchQuery.trim()
+  const ongoingCount = useMemo(
+    () => courses.filter(c => courseSchedule(c) === 'Sedang Berlangsung').length,
+    [courses]
+  )
+  const searching = searchQuery.trim() !== ''
+  const filteredCourses = (searching
     ? courses.filter(c => c.title.toLowerCase().includes(searchQuery.trim().toLowerCase()))
-    : courses).filter(c => activeCategory === 'all' || c.category?.name === activeCategory)
+    : courses).filter(c => {
+      // Saat mencari, tab "berlangsung" tidak membatasi hasil agar kelas lain tetap bisa ditemukan.
+      if (activeCategory === 'berlangsung') return searching || courseSchedule(c) === 'Sedang Berlangsung'
+      return activeCategory === 'all' || c.category?.name === activeCategory
+    })
   const sortedCourses = useMemo(() =>
     [...filteredCourses].sort((a, b) => b.id - a.id),
     [filteredCourses]
@@ -606,6 +622,15 @@ export default function LMS() {
   useEffect(() => {
     setCurrentPage(1)
   }, [searchQuery, activeCategory])
+
+  // Jika tidak ada kelas yang sedang berlangsung, tampilan awal langsung "Semua"
+  // (kecuali siswa sudah memilih tab sendiri) agar halaman tidak kosong.
+  useEffect(() => {
+    if (loading || categoryTouchedRef.current) return
+    if (courses.length > 0 && ongoingCount === 0 && activeCategory === 'berlangsung') {
+      setActiveCategory('all')
+    }
+  }, [loading, courses.length, ongoingCount, activeCategory])
 
   useEffect(() => {
     lmsApi.courses().then(res => {
@@ -2527,14 +2552,20 @@ export default function LMS() {
           </div>
         ) : (
           <>
-            {courseCategories.length > 0 && (
+            {(
               <div className="-mx-4 px-4 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 <div className="flex items-center gap-2">
-                  <button onClick={() => setActiveCategory('all')}
+                  <button onClick={() => selectCategory('berlangsung')}
+                    className={`shrink-0 inline-flex items-center gap-1.5 rounded-md px-3.5 py-2 text-[11px] font-bold transition-all ${activeCategory === 'berlangsung' ? 'bg-[#0E6187] text-white shadow-sm shadow-[#0E6187]/25' : 'bg-white text-slate-500 border border-gray-200 hover:border-gray-300 hover:text-slate-700'}`}
+                    type="button">
+                    {ongoingCount > 0 && <span className={`h-1.5 w-1.5 rounded-full ${activeCategory === 'berlangsung' ? 'bg-white' : 'bg-sky-500'} animate-pulse`} />}
+                    Sedang Berlangsung
+                  </button>
+                  <button onClick={() => selectCategory('all')}
                     className={`shrink-0 rounded-md px-3.5 py-2 text-[11px] font-bold transition-all ${activeCategory === 'all' ? 'bg-[#0E6187] text-white shadow-sm shadow-[#0E6187]/25' : 'bg-white text-slate-500 border border-gray-200 hover:border-gray-300 hover:text-slate-700'}`}
-                    type="button">Semua</button>
+                    type="button">Semua ({courses.length})</button>
                   {courseCategories.map(cat => (
-                    <button key={cat} onClick={() => setActiveCategory(cat)}
+                    <button key={cat} onClick={() => selectCategory(cat)}
                       className={`shrink-0 rounded-md px-3.5 py-2 text-[11px] font-bold transition-all ${activeCategory === cat ? 'bg-[#0E6187] text-white shadow-sm shadow-[#0E6187]/25' : 'bg-white text-slate-500 border border-gray-200 hover:border-gray-300 hover:text-slate-700'}`}
                       type="button">{cat}</button>
                   ))}
@@ -2547,11 +2578,22 @@ export default function LMS() {
                 <div className="w-14 h-14 rounded-md bg-gray-50 flex items-center justify-center mx-auto mb-3">
                   <Search size={26} className="text-gray-300" />
                 </div>
-                <h3 className="text-sm font-bold text-gray-800">{searchQuery.trim() ? 'Kursus Tidak Ditemukan' : 'Tidak Ada Kursus di Kategori Ini'}</h3>
-                <p className="text-xs text-gray-400 mt-1">{searchQuery.trim() ? `Tidak ada kursus yang cocok dengan "${searchQuery.trim()}".` : 'Pilih kategori lain untuk melihat kursusnya.'}</p>
+                <h3 className="text-sm font-bold text-gray-800">{searchQuery.trim() ? 'Kursus Tidak Ditemukan' : activeCategory === 'berlangsung' ? 'Belum Ada Kelas yang Sedang Berlangsung' : 'Tidak Ada Kursus di Kategori Ini'}</h3>
+                <p className="text-xs text-gray-400 mt-1">{searchQuery.trim() ? `Tidak ada kursus yang cocok dengan "${searchQuery.trim()}".` : activeCategory === 'berlangsung' ? 'Buka tab "Semua" untuk melihat seluruh kelas Anda.' : 'Pilih kategori lain untuk melihat kursusnya.'}</p>
+                {!searchQuery.trim() && activeCategory === 'berlangsung' && (
+                  <button type="button" onClick={() => selectCategory('all')}
+                    className="mt-4 rounded-md bg-[#0E6187] px-4 py-2 text-[11px] font-bold text-white">Lihat Semua Kelas</button>
+                )}
               </div>
             ) : (
-<div className="grid grid-cols-2 gap-2.5 sm:gap-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+<div className={
+  // Satu kelas berlangsung ditampilkan sebagai satu kartu yang lebih besar (tidak melebar penuh di layar besar).
+  activeCategory === 'berlangsung' && !searching && visibleCourses.length === 1
+    ? 'grid grid-cols-1 gap-3 sm:max-w-sm'
+    : activeCategory === 'berlangsung' && !searching
+      ? 'grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3'
+      : 'grid grid-cols-2 gap-2.5 sm:gap-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5'
+}>
               {visibleCourses.map(course => {
                 const schedule = courseSchedule(course)
                 const style = schedule ? SCHEDULE_STYLES[schedule] : null

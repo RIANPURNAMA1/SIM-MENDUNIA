@@ -8,15 +8,15 @@ import Swal from 'sweetalert2'
 import api from '../../services/api'
 
 const steps = [
-  { label: 'Data Diri' },
-  { label: 'Kesehatan' },
-  { label: 'Pendidikan' },
-  { label: 'Pengalaman' },
-  { label: 'Kemampuan' },
-  { label: 'Keluarga' },
-  { label: 'Jepang' },
-  { label: 'Motivasi' },
-  { label: 'Dokumen' },
+  { label: 'Data Diri', desc: 'Isi data pribadi Anda sesuai KTP.' },
+  { label: 'Kesehatan', desc: 'Isi kondisi kesehatan Anda dengan jujur.' },
+  { label: 'Pendidikan', desc: 'Isi riwayat sekolah Anda dan upload ijazahnya.' },
+  { label: 'Pengalaman', desc: 'Isi riwayat pekerjaan Anda (jika ada).' },
+  { label: 'Kemampuan', desc: 'Isi kemampuan bahasa Jepang dan keahlian Anda.' },
+  { label: 'Keluarga', desc: 'Isi data keluarga inti Anda.' },
+  { label: 'Jepang', desc: 'Isi pengalaman dan keterkaitan Anda dengan Jepang.' },
+  { label: 'Motivasi', desc: 'Ceritakan tujuan dan kelebihan Anda.' },
+  { label: 'Dokumen', desc: 'Upload dokumen pendukung. Pastikan foto jelas dan terbaca.' },
 ]
 
 const months = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember']
@@ -48,9 +48,39 @@ function currentLearningLevel(jadwalLevels: Record<string, { tanggal_mulai: stri
   return seen
 }
 
-const inputCls = 'w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 outline-none transition focus:border-blue-500 focus:ring-1 focus:ring-blue-500 placeholder:text-slate-400'
+// Ukuran teks 16px di HP (mencegah layar otomatis ter-zoom di iPhone) dan tinggi minimal 44px
+// agar mudah disentuh; di layar besar kembali ke ukuran ringkas.
+const inputCls = 'w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-base text-slate-800 outline-none transition sm:min-h-[40px] sm:py-2 sm:text-sm focus:border-[#0E6187] focus:ring-2 focus:ring-[#0E6187]/20 placeholder:text-slate-400 disabled:bg-slate-100 disabled:text-slate-400'
 
-const API_WILAYAH = 'https://cdn.jsdelivr.net/gh/izzulabadi/api-wilayah-indonesia-2026@v1.0.4/api'
+// Sumber data wilayah. Beberapa mirror CDN dicoba berurutan: bila satu host
+// terblokir/gagal di jaringan pengguna, dropdown tidak kosong sehingga pilihan
+// tersimpan tetap dapat dicocokkan saat halaman dimuat ulang.
+const WILAYAH_HOSTS = [
+  'https://cdn.jsdelivr.net',
+  'https://fastly.jsdelivr.net',
+  'https://gcore.jsdelivr.net',
+]
+const WILAYAH_PATH = '/gh/izzulabadi/api-wilayah-indonesia-2026@v1.0.4/api'
+const wilayahCache = new Map<string, Wilayah[]>()
+
+async function fetchWilayah(file: string): Promise<Wilayah[]> {
+  const cached = wilayahCache.get(file)
+  if (cached) return cached
+  let lastErr: unknown
+  for (const host of WILAYAH_HOSTS) {
+    try {
+      const res = await fetch(`${host}${WILAYAH_PATH}/${file}`)
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const data = await res.json()
+      if (!Array.isArray(data)) throw new Error('format tidak valid')
+      wilayahCache.set(file, data)
+      return data
+    } catch (e) {
+      lastErr = e
+    }
+  }
+  throw lastErr
+}
 
 interface Wilayah {
   id: string
@@ -60,17 +90,17 @@ interface Wilayah {
 function Field({ label, required, error, hint, children }: { label: string; required?: boolean; error?: string; hint?: string; children: React.ReactNode }) {
   return (
     <div>
-      <label className="mb-1 block text-xs font-semibold text-slate-600">
-        {label} {required && <span className="text-red-500">*</span>}
+      <label className="mb-1.5 block text-[13px] font-semibold text-slate-700 sm:text-xs">
+        {label} {required && <span className="text-red-500" title="Wajib diisi">*</span>}
       </label>
-      <div className={error ? 'rounded-md ring-2 ring-red-300' : ''}>{children}</div>
-      {hint && (
-        <p className="mt-1 text-[11px] text-slate-500">Contoh: 「{hint}」</p>
+      <div className={error ? 'rounded-lg ring-2 ring-red-300' : ''}>{children}</div>
+      {hint && !error && (
+        <p className="mt-1.5 text-xs text-slate-500">Contoh: 「{hint}」</p>
       )}
       {error && (
-        <p className="mt-1 flex items-center gap-1 text-[11px] font-medium text-red-500">
-          <AlertCircle size={12} />
-          {error}
+        <p role="alert" className="mt-1.5 flex items-start gap-1.5 text-xs font-medium text-red-600">
+          <AlertCircle size={14} className="mt-px shrink-0" />
+          <span>{error}</span>
         </p>
       )}
     </div>
@@ -166,7 +196,7 @@ function UploadRow({ label, required, note, file, onFileChange, maxKB, error, sa
           ) : (
             <span className="text-xs text-slate-400">Belum ada file</span>
           )}
-          <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50">
+          <label className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-[#0E6187]/40 bg-white px-4 py-2 text-sm font-medium text-[#0E6187] transition hover:bg-[#0E6187]/5 sm:min-h-0 sm:py-1.5 sm:text-xs">
             <Upload size={13} />
             Upload
             <input
@@ -422,6 +452,13 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
   const [kandidatId, setKandidatId] = useState<number | null>(null)
   const studentIdentity = useRef<{ email: string; nama: string }>({ email: '', nama: '' })
   const hydratedRef = useRef(false)
+  // File yang sudah sukses diunggah, agar tidak diunggah ulang tiap kali formulir disimpan.
+  const uploadedFilesRef = useRef(new WeakSet<File>())
+  // Tanda isi form saat terakhir berhasil disimpan (null = belum pernah disimpan).
+  // Dipakai agar siswa wajib menekan Simpan sebelum Lanjut / Kirim.
+  const savedSigRef = useRef<string | null>(null)
+  // Saat true, tanda isi form berikutnya (setelah data lama selesai dimuat) menjadi acuan "sudah tersimpan".
+  const baselinePendingRef = useRef(true)
   const [sending, setSending] = useState(false)
   const [pengalaman, setPengalaman] = useState<Pengalaman[]>([])
   const [pengalamanPaklaring, setPengalamanPaklaring] = useState<Record<number, File | null>>({})
@@ -569,8 +606,7 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
     setDesaList([])
     if (!provId) return
     setWilayahLoading(p => ({ ...p, kabupaten: true }))
-    fetch(`${API_WILAYAH}/regencies/${provId}.json`)
-      .then(r => r.json())
+    fetchWilayah(`regencies/${provId}.json`)
       .then((data: Wilayah[]) => setKabupatenList(data))
       .catch(() => {})
       .finally(() => setWilayahLoading(p => ({ ...p, kabupaten: false })))
@@ -581,8 +617,7 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
     setDesaList([])
     if (!kabId) return
     setWilayahLoading(p => ({ ...p, kecamatan: true }))
-    fetch(`${API_WILAYAH}/districts/${kabId}.json`)
-      .then(r => r.json())
+    fetchWilayah(`districts/${kabId}.json`)
       .then((data: Wilayah[]) => setKecamatanList(data))
       .catch(() => {})
       .finally(() => setWilayahLoading(p => ({ ...p, kecamatan: false })))
@@ -592,8 +627,7 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
     setDesaList([])
     if (!kecId) return
     setWilayahLoading(p => ({ ...p, desa: true }))
-    fetch(`${API_WILAYAH}/villages/${kecId}.json`)
-      .then(r => r.json())
+    fetchWilayah(`villages/${kecId}.json`)
       .then((data: Wilayah[]) => setDesaList(data))
       .catch(() => {})
       .finally(() => setWilayahLoading(p => ({ ...p, desa: false })))
@@ -601,8 +635,7 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
 
   useEffect(() => {
     setWilayahLoading(p => ({ ...p, provinsi: true }))
-    fetch(`${API_WILAYAH}/provinces.json`)
-      .then(r => r.json())
+    fetchWilayah('provinces.json')
       .then((data: Wilayah[]) => setProvinsiList(data))
       .catch(() => {})
       .finally(() => setWilayahLoading(p => ({ ...p, provinsi: false })))
@@ -610,26 +643,32 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
 
   useEffect(() => {
     if (!provinsiList.length || !form.alamatProvinsi) return
-    const found = provinsiList.find(p => matchWilayahName(p.name, form.alamatProvinsi))
+    const found = pickWilayah(provinsiList, form.alamatProvinsi)
     if (found) fetchKabupaten(found.id)
   }, [provinsiList, form.alamatProvinsi, fetchKabupaten])
 
   useEffect(() => {
     if (!kabupatenList.length || !form.alamatKabupaten) return
-    const found = kabupatenList.find(k => matchWilayahName(k.name, form.alamatKabupaten))
+    const found = pickWilayah(kabupatenList, form.alamatKabupaten)
     if (found) fetchKecamatan(found.id)
   }, [kabupatenList, form.alamatKabupaten, fetchKecamatan])
 
   useEffect(() => {
     if (!kecamatanList.length || !form.alamatKecamatan) return
-    const found = kecamatanList.find(k => matchWilayahName(k.name, form.alamatKecamatan))
+    const found = pickWilayah(kecamatanList, form.alamatKecamatan)
     if (found) fetchDesa(found.id)
   }, [kecamatanList, form.alamatKecamatan, fetchDesa])
 
-  const findIdByName = (list: Wilayah[], name: string) => {
-    if (!list.length || !name) return ''
-    return list.find(w => matchWilayahName(w.name, name))?.id || ''
+  // Cocokkan nama persis lebih dulu. Pencocokan longgar membuang awalan "Kota/Kabupaten",
+  // sehingga "Kota Bandung" dan "Kabupaten Bandung" (juga Bogor, Cirebon, Bekasi, dst.)
+  // dianggap sama dan salah satunya bisa terpilih keliru / tidak cocok sama sekali.
+  const pickWilayah = (list: Wilayah[], name: string) => {
+    if (!list.length || !name) return undefined
+    const exact = (s: string) => (s || '').trim().toLowerCase().replace(/\s+/g, ' ')
+    return list.find(w => exact(w.name) === exact(name)) || list.find(w => matchWilayahName(w.name, name))
   }
+
+  const findIdByName = (list: Wilayah[], name: string) => pickWilayah(list, name)?.id || ''
 
   const matchWilayahName = (a: string, b: string) => {
     const norm = (s: string) => (s || '').toLowerCase().replace(/^(kabupaten|kab\.|kota|kotamadya)\s+/i, '').replace(/[^a-z0-9]+/g, ' ').trim()
@@ -800,6 +839,17 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
     dokumenList.map(d => `dokumen.${d.jenis}`),
   ]
 
+  // Arahkan layar ke isian pertama yang bermasalah (bukan sekadar ke atas form),
+  // supaya siswa langsung tahu bagian mana yang harus diperbaiki.
+  const scrollToFirstError = () => {
+    setTimeout(() => {
+      const el = document.querySelector('#dataForm .ring-red-300') as HTMLElement | null
+      const target = el || document.getElementById('dataForm')
+      target?.scrollIntoView({ behavior: 'smooth', block: el ? 'center' : 'start' })
+      el?.querySelector<HTMLElement>('input,select,textarea')?.focus({ preventScroll: true })
+    }, 80)
+  }
+
   const handleNext = (target: number) => {
     const errs = validateStep(activeStep)
     if (Object.keys(errs).length > 0) {
@@ -811,11 +861,26 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
         text: `${Object.keys(errs).length} isian wajib belum terisi. Lengkapi terlebih dahulu: ${first}`,
         confirmButtonColor: '#0E6187',
       })
-      document.getElementById('dataForm')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      scrollToFirstError()
       return
     }
+    if (!requireSaved('lanjut')) return
     setErrors({})
     setActiveStep(Math.min(steps.length - 1, target))
+  }
+
+  // Wajib menekan Simpan lebih dulu (data & berkas terbaru) sebelum Lanjut / Kirim.
+  const requireSaved = (aksi: 'lanjut' | 'kirim'): boolean => {
+    if (isSavedNow()) return true
+    Swal.fire({
+      icon: 'info',
+      title: aksi === 'kirim' ? 'Simpan dulu sebelum mengirim' : 'Simpan dulu sebelum lanjut',
+      text: aksi === 'kirim'
+        ? 'Ada isian yang belum disimpan. Klik tombol Simpan terlebih dahulu, lalu klik Kirim Formulir.'
+        : 'Data langkah ini belum disimpan. Klik tombol Simpan terlebih dahulu, baru Anda bisa lanjut ke langkah berikutnya.',
+      confirmButtonColor: '#0E6187',
+    })
+    return false
   }
 
   const handleKirim = () => {
@@ -829,9 +894,10 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
         text: `${Object.keys(errs).length} isian wajib belum terisi. Lengkapi seluruh langkah terlebih dahulu.`,
         confirmButtonColor: '#0E6187',
       })
-      document.getElementById('dataForm')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      scrollToFirstError()
       return
     }
+    if (!requireSaved('kirim')) return
     kirim(true)
   }
 
@@ -848,6 +914,7 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
         })
         return
       }
+      if (!requireSaved('lanjut')) return
     }
     setErrors({})
     setActiveStep(i)
@@ -992,6 +1059,8 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
   const hydrateFromV2 = (src: any) => {
     const v: any = src
     if (!v) return
+    // Data yang dimuat dari server sudah tersimpan -> jadikan acuan setelah render berikutnya.
+    baselinePendingRef.current = true
 
       setSswSelected(new Set(
         Array.isArray(v.sertifikat_ssw)
@@ -1134,13 +1203,17 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
     }
 
       if (Array.isArray(v.dokumen)) {
+        // Gabungkan (bukan timpa): data dari Sistem Penempatan memakai key
+        // jenis_dokumen/file_url sehingga sebelumnya bisa mengosongkan ijazah yang sudah ada.
         const map: Record<string, { url: string; nama_file: string }> = {}
         v.dokumen.forEach((d: any) => {
-          if (d?.jenis && d?.url) {
-            map[d.jenis] = { url: d.url, nama_file: d.nama_file || '' }
+          const jenis = d?.jenis || d?.jenis_dokumen
+          const url = d?.url || d?.file_url
+          if (jenis && url) {
+            map[jenis] = { url, nama_file: d.nama_file || d.file_name || '' }
           }
         })
-        setLocalDokumen(map)
+        setLocalDokumen(prev => ({ ...map, ...prev }))
       }
 
       if (Array.isArray(v.keahlian_dimiliki)) {
@@ -1347,12 +1420,40 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
     }
   }
 
-  const kirim = async (final = false) => {
+  // Tanda isi form saat ini (data + nama/ukuran berkas terpilih), tanpa status_formulir.
+  const getSig = () => {
+    const fsig = (f?: File | null) => (f ? `${f.name}:${f.size}:${f.lastModified}` : '')
+    const fmap = (r: Record<string, File | null | undefined>) =>
+      Object.keys(r).sort().map(k => `${k}=${fsig(r[k])}`)
+    return JSON.stringify({
+      p: { ...buildPayload(false), status_formulir: undefined },
+      f: [...fmap(dokumen), ...fmap(pendidikanIjazah), ...fmap(pengalamanPaklaring as Record<string, File | null>), ...sswCert.map(fsig)],
+    })
+  }
+  const isSavedNow = () => savedSigRef.current !== null && savedSigRef.current === getSig()
+
+  // Saat pindah langkah: pill langkah aktif terlihat di tengah, dan layar kembali ke awal form.
+  const stepMountedRef = useRef(false)
+  useEffect(() => {
+    document.getElementById(`step-pill-${activeStep}`)?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
+    if (!stepMountedRef.current) { stepMountedRef.current = true; return }
+    document.getElementById('dataForm')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [activeStep])
+
+  useEffect(() => {
+    if (loading || !baselinePendingRef.current) return
+    baselinePendingRef.current = false
+    // Hanya data yang berasal dari server yang dianggap sudah tersimpan.
+    if (hydratedRef.current) savedSigRef.current = getSig()
+  })
+
+  const kirim = async (final = false): Promise<boolean> => {
     if (!form.namaRomaji || !form.email) {
       Swal.fire({ icon: 'warning', title: 'Data belum lengkap', text: 'Nama Lengkap dan Email wajib diisi.', confirmButtonColor: '#0E6187' })
       setActiveStep(0)
-      return
+      return false
     }
+    const sigAtSave = getSig()
     setSending(true)
     try {
       const payload = { ...buildPayload(final), penempatan_kandidat_id: kandidatId ?? undefined }
@@ -1366,7 +1467,7 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
           text: res.data?.message || 'Terjadi kesalahan pada Sistem Penempatan.',
           confirmButtonColor: '#0E6187',
         })
-        return
+        return false
       }
 
       const savedId: number | undefined = kandidatId ?? res.data?.data?.id
@@ -1396,39 +1497,94 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
 
       let uploaded = 0
       const errors: string[] = []
-      if (savedId && uploads.length > 0) {
-        for (const u of uploads) {
+      // Jalur siswa: berkas disimpan lokal lebih dulu (tidak butuh ID Sistem Penempatan),
+      // sehingga ijazah dkk tidak hilang saat formulir disimpan/dibuka kembali.
+      // Jalur admin tetap lewat Sistem Penempatan.
+      const pending = uploads.filter(u => !uploadedFilesRef.current.has(u.file))
+      if (pending.length > 0 && (adminKandidatId ? !!savedId : true)) {
+        for (const u of pending) {
           try {
             const fd = new FormData()
             fd.append('file', u.file)
-            const up = await api.post(`/penempatan/kandidat/${savedId}/upload-dokumen?jenis_dokumen=${u.jenis}`, fd)
-            if (up.data?.success) uploaded++
-            else errors.push(`${u.jenis}: ${up.data?.message || 'gagal'}`)
+            if (adminKandidatId) {
+              const up = await api.post(`/penempatan/kandidat/${savedId}/upload-dokumen?jenis_dokumen=${u.jenis}`, fd)
+              if (up.data?.success) { uploaded++; uploadedFilesRef.current.add(u.file) }
+              else errors.push(`${u.jenis}: ${up.data?.message || 'gagal'}`)
+            } else {
+              const up = await api.post(`/siswa/data-diri/dokumen?jenis_dokumen=${encodeURIComponent(u.jenis)}`, fd)
+              if (up.data?.success) {
+                uploaded++
+                uploadedFilesRef.current.add(u.file)
+                const d = up.data?.data
+                if (d?.url) setLocalDokumen(prev => ({ ...prev, [u.jenis]: { url: d.url, nama_file: d.nama_file || u.file.name } }))
+              } else {
+                errors.push(`${u.jenis}: ${up.data?.message || 'gagal'}`)
+              }
+            }
           } catch (e: any) {
             errors.push(`${u.jenis}: ${e?.response?.data?.message || 'gagal terhubung'}`)
           }
         }
       }
-      const dokumenMsg = uploads.length === 0
+      // Dianggap "sudah tersimpan" hanya bila data dan semua berkas berhasil tersimpan;
+      // jika ada berkas gagal, siswa harus menekan Simpan lagi sebelum Lanjut/Kirim.
+      if (errors.length === 0) savedSigRef.current = sigAtSave
+
+      const dokumenMsg = pending.length === 0
         ? ''
         : errors.length === 0
-          ? ` ${uploads.length} dokumen berhasil diupload.`
-          : ` ${uploaded}/${uploads.length} dokumen diupload (${errors.join('; ')}).`
-      Swal.fire({
-        icon: errors.length === uploads.length && uploads.length > 0 ? 'warning' : 'success',
-        title: final ? 'Formulir Terkirim' : 'Tersimpan',
-        text: final
-          ? 'Data matching job Anda berhasil dikirim ke Sistem Penempatan.' + dokumenMsg
-          : 'Data berhasil disimpan sebagai draft di Sistem Penempatan.' + dokumenMsg,
-        confirmButtonColor: '#0E6187',
-      })
+          ? ` ${pending.length} dokumen berhasil diupload.`
+          : ` ${uploaded}/${pending.length} dokumen diupload (${errors.join('; ')}).`
+      const partial = !!res.data?.partial
+      const hasDocError = errors.length > 0
+
+      if (final) {
+        Swal.fire({
+          icon: partial || hasDocError ? 'warning' : 'success',
+          title: partial ? 'Formulir Tersimpan' : hasDocError ? 'Formulir Terkirim, Berkas Belum Lengkap' : 'Formulir Berhasil Terkirim',
+          text: partial
+            ? 'Data Anda sudah tersimpan, tetapi belum terkirim ke Sistem Penempatan. Silakan klik Kirim Formulir lagi beberapa saat lagi.' + dokumenMsg
+            : hasDocError
+              ? 'Data Anda sudah terkirim, tetapi ada berkas yang gagal diunggah. Perbaiki lalu klik Simpan.' + dokumenMsg
+              : 'Terima kasih sudah mengisi formulir. Data Anda sudah berhasil terkirim dan akan segera kami proses.' + dokumenMsg,
+          confirmButtonColor: '#0E6187',
+        })
+      } else {
+        Swal.fire({
+          icon: hasDocError ? 'warning' : 'success',
+          title: hasDocError ? 'Tersimpan, Berkas Belum Lengkap' : 'Berhasil Disimpan',
+          text: hasDocError
+            ? 'Data tersimpan, tetapi ada berkas yang gagal diunggah. Coba klik Simpan lagi.' + dokumenMsg
+            : (partial
+              ? 'Data tersimpan di SIM Mendunia. Anda dapat melanjutkan ke langkah berikutnya.'
+              : 'Data langkah ini sudah tersimpan. Silakan klik Lanjut untuk ke langkah berikutnya.') + dokumenMsg,
+          confirmButtonColor: '#0E6187',
+        })
+      }
+      return true
     } catch (err: any) {
-      Swal.fire({
-        icon: 'error',
-        title: 'Gagal terhubung',
-        text: err?.response?.data?.message || 'Tidak dapat menghubungi Sistem Penempatan.',
-        confirmButtonColor: '#0E6187',
-      })
+      const data = err?.response?.data
+      const fieldErrors: Record<string, string[]> | undefined =
+        err?.response?.status === 422 && data?.errors && typeof data.errors === 'object' ? data.errors : undefined
+      const items = fieldErrors ? Object.values(fieldErrors).flat().filter(Boolean) : []
+
+      if (items.length > 0) {
+        const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string))
+        Swal.fire({
+          icon: 'warning',
+          title: 'Ada isian yang belum sesuai',
+          html: `<ul style="text-align:left;padding-left:1.2rem;list-style:disc">${items.map((m) => `<li>${esc(String(m))}</li>`).join('')}</ul>`,
+          confirmButtonColor: '#0E6187',
+        })
+      } else {
+        Swal.fire({
+          icon: 'error',
+          title: err?.response ? 'Gagal menyimpan' : 'Gagal terhubung',
+          text: data?.message || 'Tidak dapat menghubungi server. Periksa koneksi Anda lalu coba lagi.',
+          confirmButtonColor: '#0E6187',
+        })
+      }
+      return false
     } finally {
       setSending(false)
     }
@@ -1486,7 +1642,7 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
       </header>
       ) : (
       <header className="bg-[#0E6187] px-4 pb-9 pt-5 text-white">
-        <div className="mx-auto max-w-lg">
+        <div className="mx-auto max-w-lg md:max-w-3xl lg:max-w-4xl">
           <div className="flex items-center justify-between">
             <Link
               to="/siswa-dashboard"
@@ -1525,25 +1681,26 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
       </header>
       )}
 
-      <div className={`mx-auto space-y-4 px-4 ${adminKandidatId ? 'max-w-3xl pt-5' : '-mt-5 max-w-lg'}`}>
+      <div className={`mx-auto space-y-4 px-4 ${adminKandidatId ? 'max-w-3xl pt-5' : '-mt-5 max-w-lg md:max-w-3xl lg:max-w-4xl'}`}>
         {/* ============ Info Pengisian Data ============ */}
         {!adminKandidatId && (
-        <div className="overflow-hidden rounded-xl border border-[#0E6187]/15 bg-white shadow-sm">
-          <div className="flex items-center gap-3 border-b border-[#0E6187]/10 bg-gradient-to-r from-[#0E6187]/10 to-white px-4 py-3">
+        <details className="group overflow-hidden rounded-xl border border-[#0E6187]/15 bg-white shadow-sm">
+          <summary className="flex cursor-pointer list-none items-center gap-3 bg-gradient-to-r from-[#0E6187]/10 to-white px-4 py-3 [&::-webkit-details-marker]:hidden">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#0E6187] text-white">
               <ShieldCheck size={18} />
             </span>
-            <div>
-              <p className="text-sm font-bold text-[#0E6187]">Keterangan Pengisian Data</p>
-              <p className="text-[10px] text-slate-500">Panduan sebelum mengisi formulir</p>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-bold text-[#0E6187]">Panduan Pengisian</p>
+              <p className="text-xs text-slate-500">Ketuk untuk membaca sebelum mengisi</p>
             </div>
-          </div>
+            <ChevronRight size={18} className="shrink-0 text-[#0E6187] transition-transform group-open:rotate-90" />
+          </summary>
           <div className="space-y-2.5 px-4 py-3.5">
             <div className="flex items-start gap-2.5">
               <span className="mt-0.5 flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-600">
                 <CheckCircle2 size={11} />
               </span>
-              <p className="text-[11px] leading-relaxed text-slate-600">
+              <p className="text-[13px] leading-relaxed text-slate-600 sm:text-xs">
                 Seluruh data Anda aman dan dilindungi, bersifat rahasia, serta hanya digunakan untuk
                 keperluan penempatan kerja di Jepang.
               </p>
@@ -1552,7 +1709,7 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
               <span className="mt-0.5 flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-600">
                 <CheckCircle2 size={11} />
               </span>
-              <p className="text-[11px] leading-relaxed text-slate-600">
+              <p className="text-[13px] leading-relaxed text-slate-600 sm:text-xs">
                 Lengkapi seluruh data secara akurat agar proses verifikasi berjalan lancar dan
                 tidak menghambat keberangkatan Anda.
               </p>
@@ -1561,7 +1718,7 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
               <span className="mt-0.5 flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-600">
                 <CheckCircle2 size={11} />
               </span>
-              <p className="text-[11px] leading-relaxed text-slate-600">
+              <p className="text-[13px] leading-relaxed text-slate-600 sm:text-xs">
                 Anda dapat menyimpan data sebagai draft dan melanjutkan pengisian kembali kapan saja.
               </p>
             </div>
@@ -1572,7 +1729,7 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
               Informasi pribadi Anda terlindungi dan tidak akan disalahgunakan.
             </p>
           </div>
-        </div>
+        </details>
         )}
 
         {/* ============ Step Pills ============ */}
@@ -1584,8 +1741,10 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
               return (
                 <button
                   key={s.label}
+                  id={`step-pill-${i}`}
                   onClick={() => goToStep(i)}
-                  className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-medium transition ${
+                  aria-current={active ? 'step' : undefined}
+                  className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl px-4 py-2.5 text-[13px] font-medium transition sm:text-xs ${
                     active ? 'bg-[#0E6187] text-white shadow-sm'
                       : done ? 'bg-white text-[#0E6187] shadow-sm hover:bg-[#0E6187]/5'
                         : 'bg-white/70 text-slate-500 hover:bg-white'
@@ -1604,13 +1763,29 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
         </div>
 
         {/* ============ Form Card ============ */}
-        <div id="dataForm" className="rounded-xl bg-white p-4 shadow-sm sm:p-6">
+        <div id="dataForm" className="scroll-mt-4 rounded-xl bg-white p-4 shadow-sm sm:p-6">
+        {/* Penunjuk langkah: di mana posisi Anda & apa yang harus diisi */}
+        <div className="mb-5 flex items-start gap-3 rounded-xl bg-[#0E6187]/5 p-3.5">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#0E6187] text-sm font-bold text-white">
+            {activeStep + 1}
+          </span>
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-[#0E6187]/70">
+              Langkah {activeStep + 1} dari {steps.length}
+            </p>
+            <p className="text-base font-bold leading-tight text-slate-800">{steps[activeStep].label}</p>
+            <p className="mt-0.5 text-[13px] text-slate-600 sm:text-xs">{steps[activeStep].desc}</p>
+            <p className="mt-1.5 text-xs text-slate-500">
+              Tanda <span className="font-bold text-red-500">*</span> berarti wajib diisi. Klik <b>Simpan</b> sebelum lanjut.
+            </p>
+          </div>
+        </div>
         {activeStep === 0 && (
           <div className="space-y-6">
             <div>
               <h2 className="mb-1 text-sm font-bold text-slate-800">{adminKandidatId ? '1. Data Diri' : 'DATA DIRI（個人情報）'}</h2>
               <p className="mb-4 text-xs text-slate-400">Informasi pribadi kandidat</p>
-              <div className="grid gap-4 sm:grid-cols-3">
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 <Field label="Cabang Mendunia" required error={errors.cabang}>
                   {cabangLocked ? (
                     <input
@@ -1632,7 +1807,7 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
                     </select>
                   )}
                 </Field>
-                <Field label="NIK" required error={errors.nik}><input className={inputCls} placeholder="16 digit NIK" maxLength={16} value={form.nik} onChange={set('nik')} /></Field>
+                <Field label="NIK" required error={errors.nik}><input className={inputCls} inputMode="numeric" autoComplete="off" placeholder="16 digit NIK (sesuai KTP)" maxLength={16} value={form.nik} onChange={set('nik')} /></Field>
                 {!adminKandidatId && learningLevel < 2 ? null : (
                   <Field label="Nama (Katakana)" required error={errors.namaKatakana}><input className={inputCls} placeholder="カタカナ" value={form.namaKatakana} onChange={set('namaKatakana')} /></Field>
                 )}
@@ -1679,11 +1854,11 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
 
             <div>
               <h2 className="mb-4 text-sm font-bold text-slate-800">{adminKandidatId ? 'Kontak & Alamat' : '📍 KONTAK & ALAMAT'}</h2>
-              <div className="grid gap-4 sm:grid-cols-3">
-                <Field label="Nomor HP" required error={errors.noHp}><input className={inputCls} placeholder="08xx-xxxx-xxxx" value={form.noHp} onChange={set('noHp')} /></Field>
-                <Field label="Email Kontak" required error={errors.email}><input type="email" className={inputCls} placeholder="email@..." value={form.email} onChange={set('email')} /></Field>
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                <Field label="Nomor HP" required error={errors.noHp}><input type="tel" inputMode="tel" autoComplete="tel" className={inputCls} placeholder="Contoh: 081234567890" value={form.noHp} onChange={set('noHp')} /></Field>
+                <Field label="Email Kontak" required error={errors.email}><input type="email" inputMode="email" autoComplete="email" className={inputCls} placeholder="nama@email.com" value={form.email} onChange={set('email')} /></Field>
                 <Field label="Nama Orang Tua / Wali" required error={errors.namaOrtu}><input className={inputCls} placeholder="Nama" value={form.namaOrtu} onChange={set('namaOrtu')} /></Field>
-                <Field label="No. HP Orang Tua" required error={errors.noHpOrtu}><input className={inputCls} placeholder="08xx-xxxx-xxxx" value={form.noHpOrtu} onChange={set('noHpOrtu')} /></Field>
+                <Field label="No. HP Orang Tua" required error={errors.noHpOrtu}><input type="tel" inputMode="tel" className={inputCls} placeholder="Contoh: 081234567890" value={form.noHpOrtu} onChange={set('noHpOrtu')} /></Field>
               </div>
               <div className="mt-4 grid gap-4 sm:grid-cols-2">
                 <Field label="Provinsi" error={errors.alamatProvinsi}>
@@ -1759,7 +1934,7 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
         {activeStep === 1 && (
           <div>
             <h2 className="mb-4 text-sm font-bold text-slate-800">{adminKandidatId ? '2. Kondisi Fisik & Kesehatan' : 'KONDISI FISIK & KESEHATAN'}</h2>
-            <div className="grid gap-4 sm:grid-cols-3">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <YesNo label="Sudah Vaksin?" required value={form.sudahVaksin} error={errors.sudahVaksin} onChange={v => { setForm(f => ({ ...f, sudahVaksin: v })); clearErrors(['sudahVaksin', 'kondisiKesehatan', 'berkacamata', 'lensaKontak', 'butaWarna', 'bertato', 'merokok', 'minumAlkohol', 'riwayatPenyakit']) }} />
               <Field label="Kondisi Kesehatan Saat Ini" required error={errors.kondisiKesehatan}>
                 <select className={inputCls} value={form.kondisiKesehatan} onChange={e => { set('kondisiKesehatan')(e); clearErrors(['catatanKesehatan']) }}><option value="">Pilih...</option><option>Sehat</option><option>Sehat dengan catatan</option></select>
@@ -1853,7 +2028,7 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
             <h2 className="mb-4 text-sm font-bold text-slate-800">{adminKandidatId ? '5. Kemampuan & Sertifikat' : 'KEMAMPUAN & SERTIFIKAT'}</h2>
             {kemampuanEnabled ? (
               <>
-            <div className="grid gap-4 sm:grid-cols-3">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <Field label="Level JLPT" required error={errors.levelJlpt}>
                 <select className={inputCls} value={form.levelJlpt} onChange={set('levelJlpt')}><option value="">Pilih level...</option><option>N5</option><option>N4</option><option>N3</option><option>N2</option><option>N1</option></select>
               </Field>
@@ -1987,14 +2162,14 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
         {activeStep === 6 && (
           <div>
             <h2 className="mb-4 text-sm font-bold text-slate-800">{adminKandidatId ? '7. Informasi Jepang' : 'INFORMASI JEPANG'}</h2>
-            <div className="grid gap-4 sm:grid-cols-3">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <YesNo label="Pernah ke Jepang?" required value={form.pernahKeJepang} error={errors.pernahKeJepang} onChange={v => setForm(f => ({ ...f, pernahKeJepang: v }))} />
               <YesNo label="Punya Keluarga di Jepang?" required value={form.keluargaDiJepang} error={errors.keluargaDiJepang} onChange={v => setForm(f => ({ ...f, keluargaDiJepang: v }))} />
               <YesNo label="Punya Kenalan di Jepang?" required value={form.kenalanDiJepang} error={errors.kenalanDiJepang} onChange={v => setForm(f => ({ ...f, kenalanDiJepang: v }))} />
             </div>
 
             {form.keluargaDiJepang === 'Ya' && (
-              <div className="mt-4 grid gap-4 sm:grid-cols-3">
+              <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 <Field label="Hubungan (opsional)" error={errors.hubunganKeluargaJepang}><input className={inputCls} placeholder="Kakak, Ayah, dll." value={form.hubunganKeluargaJepang} onChange={set('hubunganKeluargaJepang')} /></Field>
                 <Field label="Status Kerabat di Jepang (opsional)" error={errors.statusKerabatJepang}><input className={inputCls} placeholder="TG, Magang, dll." value={form.statusKerabatJepang} onChange={set('statusKerabatJepang')} /></Field>
                 <Field label="Kontak Keluarga di Jepang (opsional)" error={errors.kontakKeluargaJepang}><input className={inputCls} placeholder="No. HP / kontak keluarga" value={form.kontakKeluargaJepang} onChange={set('kontakKeluargaJepang')} /></Field>
@@ -2012,7 +2187,7 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
         {activeStep === 7 && (
           <div>
             <h2 className="mb-2 text-sm font-bold text-slate-800">{adminKandidatId ? '8. Motivasi, Tujuan & Poin Pendukung' : 'MOTIVASI, TUJUAN & POIN PENDUKUNG'}</h2>
-            <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2.5 text-[11px] leading-relaxed text-slate-600">
+            <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2.5 text-[13px] leading-relaxed text-slate-600 sm:text-xs">
               <strong>Semua isian pada langkah ini wajib ditulis dalam bahasa Jepang (日本語で記入)</strong> karena akan dicantumkan pada CV yang dikirim ke perusahaan di Jepang. Gunakan contoh-contoh di bawah sebagai panduan. Tulis dalam bentuk <em>ます／たい</em> (polite) dan hindari penggunaan placeholder.
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
@@ -2151,44 +2326,65 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
           </div>
         )}
 
-        <div className="mt-6 flex items-center justify-between gap-3 border-t border-slate-100 pt-5">
-          <button
-            onClick={() => setActiveStep(s => Math.max(0, s - 1))}
-            disabled={activeStep === 0}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <ChevronLeft size={15} />
-            Kembali
-          </button>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => kirim(false)}
-              disabled={sending}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#0E6187]/30 bg-[#0E6187]/5 px-4 py-2.5 text-sm font-semibold text-[#0E6187] transition hover:bg-[#0E6187]/10 disabled:opacity-50"
-            >
-              {sending ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />}
-              Simpan
-            </button>
-            {activeStep < steps.length - 1 ? (
-              <button
-                onClick={() => handleNext(activeStep + 1)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0E6187] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#0a4a6a]"
-              >
-                Lanjut
-                <ChevronRight size={15} />
-              </button>
-            ) : (
-              <button
-                onClick={() => handleKirim()}
-                disabled={sending}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-50"
-              >
-                {sending ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
-                Kirim Formulir
-              </button>
-            )}
-          </div>
-        </div>
+        {/* Bilah tombol: menempel di bawah layar (di atas menu bawah pada HP) agar selalu terjangkau */}
+        {(() => {
+          const saved = isSavedNow()
+          const isLast = activeStep >= steps.length - 1
+          return (
+            <div className={`sticky z-30 -mx-4 -mb-4 mt-8 rounded-b-xl border-t border-slate-200 bg-white/95 px-4 pb-3 pt-2.5 shadow-[0_-6px_16px_rgba(15,23,42,0.06)] backdrop-blur sm:-mx-6 sm:-mb-6 sm:px-6 ${adminKandidatId ? 'bottom-0' : 'bottom-[60px] lg:bottom-0'}`}>
+              <p className={`mb-2 flex items-center gap-1.5 text-xs font-medium ${sending ? 'text-slate-500' : saved ? 'text-emerald-600' : 'text-amber-600'}`}>
+                {sending
+                  ? <><Loader2 size={13} className="animate-spin" /> Sedang menyimpan...</>
+                  : saved
+                    ? <><CheckCircle2 size={13} /> Data langkah ini sudah tersimpan</>
+                    : <><AlertCircle size={13} /> Belum disimpan — klik Simpan{isLast ? ' sebelum mengirim' : ' sebelum lanjut'}</>}
+              </p>
+              <div className="flex items-stretch gap-2">
+                <button
+                  onClick={() => setActiveStep(s => Math.max(0, s - 1))}
+                  disabled={activeStep === 0}
+                  aria-label="Kembali ke langkah sebelumnya"
+                  className="inline-flex min-h-[48px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-sm font-medium text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 sm:px-4"
+                >
+                  <ChevronLeft size={18} />
+                  <span className="hidden sm:inline">Kembali</span>
+                </button>
+                <div className="flex flex-1 gap-2 sm:justify-end">
+                  <button
+                    onClick={() => kirim(false)}
+                    disabled={sending}
+                    className={`inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl border px-4 text-[15px] font-semibold transition disabled:opacity-50 sm:flex-none sm:px-5 sm:text-sm ${
+                      saved
+                        ? 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'
+                        : 'border-[#0E6187] bg-[#0E6187]/10 text-[#0E6187] hover:bg-[#0E6187]/15'
+                    }`}
+                  >
+                    {sending ? <Loader2 size={17} className="animate-spin" /> : <Save size={17} />}
+                    Simpan
+                  </button>
+                  {!isLast ? (
+                    <button
+                      onClick={() => handleNext(activeStep + 1)}
+                      className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#0E6187] px-4 text-[15px] font-semibold text-white shadow-sm transition hover:bg-[#0a4a6a] sm:flex-none sm:px-6 sm:text-sm"
+                    >
+                      Lanjut
+                      <ChevronRight size={17} />
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => handleKirim()}
+                      disabled={sending}
+                      className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-[15px] font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-50 sm:flex-none sm:px-6 sm:text-sm"
+                    >
+                      {sending ? <Loader2 size={17} className="animate-spin" /> : <Send size={17} />}
+                      Kirim Formulir
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )
+        })()}
       </div>
       </div>
 

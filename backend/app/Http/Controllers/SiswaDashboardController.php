@@ -30,7 +30,10 @@ class SiswaDashboardController extends Controller
 
         $siswa = Siswa::with('batchRelasi.cabang')->where('user_id', $user->id)->first();
 
-        $matchingJob = $pendaftar?->matchingJobForm;
+        // Fallback ke user_id: formulir bisa tersimpan tanpa pendaftar_id (atau dengan
+        // pendaftar lain), sehingga isian & dokumen (mis. ijazah) tidak ikut termuat.
+        $matchingJob = $pendaftar?->matchingJobForm
+            ?: MatchingJobForm::where('user_id', $user->id)->latest('id')->first();
         $matchingJobData = $matchingJob ? [
             'id' => $matchingJob->id,
             'penempatan_kandidat_id' => $matchingJob->penempatan_kandidat_id,
@@ -302,6 +305,27 @@ class SiswaDashboardController extends Controller
             return response()->json(['success' => false, 'message' => 'Tidak diizinkan.'], 403);
         }
 
+        // Validasi per-field sebelum menyentuh database / Sistem Penempatan, supaya
+        // input yang tidak sesuai dijawab 422 dengan nama field yang jelas
+        // (bukan 500 "Server Error" akibat batas panjang/tipe kolom).
+        $validator = \Illuminate\Support\Facades\Validator::make(
+            $payload,
+            self::dataDiriRules(),
+            self::dataDiriMessages(),
+            self::dataDiriLabels()
+        );
+        if ($validator->fails()) {
+            $errors = $validator->errors()->toArray();
+            return response()->json([
+                'success' => false,
+                'message' => 'Ada isian yang belum sesuai: ' . implode(', ', array_map(
+                    fn ($k) => self::dataDiriLabels()[$k] ?? $k,
+                    array_slice(array_keys($errors), 0, 5)
+                )) . (count($errors) > 5 ? ', dll.' : '') . '.',
+                'errors' => $errors,
+            ], 422);
+        }
+
         $pendaftar = Pendaftar::where('user_id', $user->id)
             ->orderBy('created_at', 'desc')
             ->first();
@@ -332,6 +356,7 @@ class SiswaDashboardController extends Controller
             $proxyError = 'Gagal terhubung ke Sistem Penempatan.';
         }
 
+        try {
         // 2. Simpan salinan lokal (selalu, agar tampil di /data-kandidat).
         // Pertahankan data.dokumen (catatan file yg diupload) dari simpanan
         // sebelumnya agar simpan ulang tidak menghapus referensi file ijazah dll.
@@ -369,6 +394,11 @@ class SiswaDashboardController extends Controller
             'tempat_lahir' => 'tempat_lahir',
             'agama' => 'agama',
             'alamat_lengkap' => 'alamat',
+            // Wilayah disimpan juga di siswas agar terisi kembali saat formulir dibuka ulang.
+            'alamat_provinsi' => 'provinsi',
+            'alamat_kabupaten' => 'kabupaten',
+            'alamat_kecamatan' => 'kecamatan',
+            'alamat_desa' => 'desa',
             'pendidikan_terakhir' => 'pendidikan_terakhir',
             'tinggi_badan' => 'tinggi_badan',
             'berat_badan' => 'berat_badan',
@@ -413,6 +443,15 @@ class SiswaDashboardController extends Controller
             $user->nik = $payload['nik'];
             $user->save();
         }
+        } catch (\Illuminate\Database\QueryException $e) {
+            Log::error('Siswa storeDataDiri gagal simpan lokal: ' . $e->getMessage());
+            [$status, $field, $message] = self::explainQueryException($e);
+            return response()->json([
+                'success' => false,
+                'message' => $message,
+                'errors' => $field ? [$field => [$message]] : (object) [],
+            ], $status);
+        }
 
         // Jika proxy gagal terhubung, tetap laporkan sukses lokal + peringatan.
         if ($proxyError) {
@@ -436,6 +475,267 @@ class SiswaDashboardController extends Controller
         ]);
 
         return response()->json(array_merge($responseData, ['success' => ($proxyStatus ?? 200) < 500]));
+    }
+
+    /**
+     * POST /api/siswa/data-diri/dokumen?jenis_dokumen=... — unggah satu dokumen
+     * (ijazah, paklaring, dll). Berkas SELALU disimpan lokal di SIM dan dicatat di
+     * matching_job_forms.data.dokumen, sehingga tidak hilang meski Sistem Penempatan
+     * belum/tidak dapat dijangkau. Penerusan ke Penempatan hanya upaya tambahan.
+     */
+    public function uploadDokumenDataDiri(Request $request)
+    {
+        $user = Auth::guard('sanctum')->user();
+        if (!$user || !in_array($user->role, ['SISWA', 'KANDIDAT'])) {
+            return response()->json(['success' => false, 'message' => 'Tidak diizinkan.'], 403);
+        }
+
+        $jenis = (string) $request->query('jenis_dokumen', '');
+        if ($jenis === '' || !preg_match('/^[a-zA-Z0-9_]{1,60}$/', $jenis)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Jenis dokumen tidak valid.',
+                'errors' => ['jenis_dokumen' => ['Jenis dokumen tidak valid.']],
+            ], 422);
+        }
+
+        // Batas ukuran mengikuti form: standar 500KB, Foto Full Body 3MB, Video Perkenalan 20MB.
+        $isVideo = str_starts_with($jenis, 'video');
+        $maxKb = $isVideo ? 20480 : ($jenis === 'foto_full_body' ? 3072 : 500);
+        $maxLabel = $maxKb >= 1024 ? round($maxKb / 1024) . 'MB' : $maxKb . 'KB';
+        $mimes = $isVideo ? 'mp4,mov,webm' : 'jpg,jpeg,png,webp,pdf';
+
+        $validator = \Illuminate\Support\Facades\Validator::make($request->all(), [
+            'file' => ['required', 'file', 'max:' . $maxKb, 'mimes:' . $mimes],
+        ], [
+            'file.required' => 'Berkas wajib dipilih.',
+            'file.max' => "Ukuran berkas maksimal {$maxLabel}.",
+            'file.mimes' => $isVideo ? 'Format video harus MP4, MOV, atau WEBM.' : 'Format berkas harus JPG, PNG, WEBP, atau PDF.',
+            'file.uploaded' => "Berkas gagal diunggah. Pastikan ukurannya tidak melebihi {$maxLabel}.",
+        ]);
+        if ($validator->fails()) {
+            return response()->json([
+                'success' => false,
+                'message' => $validator->errors()->first(),
+                'errors' => $validator->errors(),
+            ], 422);
+        }
+
+        $file = $request->file('file');
+
+        $pendaftar = Pendaftar::where('user_id', $user->id)->orderBy('created_at', 'desc')->first();
+        $form = MatchingJobForm::firstOrCreate(
+            ['user_id' => $user->id],
+            [
+                'pendaftar_id' => $pendaftar?->id,
+                'status_formulir' => 'draft',
+                'nama' => $user->name,
+                'email' => $user->email,
+                'data' => [],
+            ]
+        );
+
+        try {
+            $folder = 'uploads/matching-job/' . ($form->pendaftar_id ?: 'u' . $user->id);
+            $dir = public_path($folder);
+            \Illuminate\Support\Facades\File::ensureDirectoryExists($dir);
+            $safe = preg_replace('/[^a-zA-Z0-9._-]/', '_', $file->getClientOriginalName()) ?: 'file';
+            $filename = $jenis . '_' . time() . '_' . $safe;
+            \Illuminate\Support\Facades\File::copy($file->getRealPath(), $dir . '/' . $filename);
+            $path = $folder . '/' . $filename;
+
+            $data = $form->data ?: [];
+            $existing = is_array($data['dokumen'] ?? null) ? $data['dokumen'] : [];
+            foreach ($existing as $old) {
+                if (($old['jenis'] ?? null) === $jenis && !empty($old['path']) && file_exists(public_path($old['path']))) {
+                    @unlink(public_path($old['path']));
+                }
+            }
+            $entry = [
+                'jenis' => $jenis,
+                'nama_file' => $file->getClientOriginalName(),
+                'path' => $path,
+                'url' => asset($path),
+                'uploaded_at' => now()->toDateTimeString(),
+            ];
+            $data['dokumen'] = array_merge(
+                array_values(array_filter($existing, fn ($d) => ($d['jenis'] ?? null) !== $jenis)),
+                [$entry]
+            );
+            $form->update(['data' => $data]);
+        } catch (\Throwable $e) {
+            Log::error('uploadDokumenDataDiri gagal simpan lokal: ' . $e->getMessage());
+            return response()->json([
+                'success' => false,
+                'message' => 'Gagal menyimpan berkas di server. Silakan coba lagi.',
+            ], 500);
+        }
+
+        // Upaya tambahan: teruskan ke Sistem Penempatan bila kandidat sudah terdaftar di sana.
+        $forwarded = null;
+        if ($form->penempatan_kandidat_id) {
+            try {
+                $res = Http::timeout(60)
+                    ->withHeaders(['x-api-key' => (string) config('services.penempatan.api_key')])
+                    ->attach('file', fopen($file->getRealPath(), 'r'), $file->getClientOriginalName())
+                    ->post(rtrim((string) config('services.penempatan.base_url'), '/')
+                        . "/api/integrasi/kandidat/{$form->penempatan_kandidat_id}/upload-dokumen?jenis_dokumen={$jenis}");
+                $forwarded = $res->successful();
+            } catch (\Throwable $e) {
+                Log::warning('uploadDokumenDataDiri gagal teruskan ke Penempatan: ' . $e->getMessage());
+                $forwarded = false;
+            }
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Berkas berhasil diunggah.',
+            'data' => [
+                'jenis' => $jenis,
+                'nama_file' => $entry['nama_file'],
+                'url' => $entry['url'],
+            ],
+            'forwarded' => $forwarded,
+        ]);
+    }
+
+    /** Aturan validasi Data Diri (batas mengikuti panjang kolom di database). */
+    private static function dataDiriRules(): array
+    {
+        $money = ['nullable', 'numeric', 'min:0', 'max:99999999999999'];
+
+        return [
+            'nama_romaji' => ['nullable', 'string', 'max:255'],
+            'nama_katakana' => ['nullable', 'string', 'max:255'],
+            'nik' => ['nullable', 'string', 'max:32'],
+            'email' => ['nullable', 'email', 'max:255'],
+            'email_kontak' => ['nullable', 'email', 'max:255'],
+            'tempat_lahir' => ['nullable', 'string', 'max:255'],
+            'tanggal_lahir' => ['nullable', 'date', 'before_or_equal:today', 'after:1900-01-01'],
+            'umur' => ['nullable', 'integer', 'min:0', 'max:120'],
+            'jenis_kelamin' => ['nullable', 'string', 'max:20'],
+            'status_pernikahan' => ['nullable', 'string', 'max:30'],
+            'agama' => ['nullable', 'string', 'max:30'],
+            'tinggi_badan' => ['nullable', 'numeric', 'min:0', 'max:300'],
+            'berat_badan' => ['nullable', 'numeric', 'min:0', 'max:500'],
+            'golongan_darah' => ['nullable', 'string', 'max:5'],
+            'tangan_dominan' => ['nullable', 'string', 'max:10'],
+            'ukuran_baju' => ['nullable', 'string', 'max:10'],
+            'lingkar_pinggang' => ['nullable', 'numeric', 'min:0', 'max:500'],
+            'panjang_telapak_kaki' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'nomor_hp' => ['nullable', 'string', 'max:30'],
+            'kontak_ortu_nama' => ['nullable', 'string', 'max:100'],
+            'kontak_ortu_hp' => ['nullable', 'string', 'max:30'],
+            'alamat_provinsi' => ['nullable', 'string', 'max:100'],
+            'alamat_kabupaten' => ['nullable', 'string', 'max:100'],
+            'alamat_kecamatan' => ['nullable', 'string', 'max:100'],
+            'alamat_desa' => ['nullable', 'string', 'max:100'],
+            'level_jlpt' => ['nullable', 'string', 'max:10'],
+            'level_jft' => ['nullable', 'string', 'max:10'],
+            'penghasilan_keluarga' => $money,
+            'rencana_pengiriman_uang' => $money,
+            'pendidikan' => ['nullable', 'array'],
+            'pengalaman' => ['nullable', 'array'],
+            'keluarga' => ['nullable', 'array'],
+            'sertifikat_ssw' => ['nullable', 'array'],
+        ];
+    }
+
+    private static function dataDiriLabels(): array
+    {
+        return [
+            'nama_romaji' => 'Nama Lengkap',
+            'nama_katakana' => 'Nama Katakana',
+            'nik' => 'NIK',
+            'email' => 'Email',
+            'email_kontak' => 'Email Kontak',
+            'tempat_lahir' => 'Tempat Lahir',
+            'tanggal_lahir' => 'Tanggal Lahir',
+            'umur' => 'Umur',
+            'jenis_kelamin' => 'Jenis Kelamin',
+            'status_pernikahan' => 'Status Pernikahan',
+            'agama' => 'Agama',
+            'tinggi_badan' => 'Tinggi Badan',
+            'berat_badan' => 'Berat Badan',
+            'golongan_darah' => 'Golongan Darah',
+            'tangan_dominan' => 'Tangan Dominan',
+            'ukuran_baju' => 'Ukuran Baju',
+            'lingkar_pinggang' => 'Lingkar Pinggang',
+            'panjang_telapak_kaki' => 'Panjang Telapak Kaki',
+            'nomor_hp' => 'Nomor HP',
+            'kontak_ortu_nama' => 'Nama Orang Tua',
+            'kontak_ortu_hp' => 'No. HP Orang Tua',
+            'alamat_provinsi' => 'Provinsi',
+            'alamat_kabupaten' => 'Kab./Kota',
+            'alamat_kecamatan' => 'Kecamatan',
+            'alamat_desa' => 'Desa',
+            'level_jlpt' => 'Level JLPT',
+            'level_jft' => 'Level JFT',
+            'penghasilan_keluarga' => 'Penghasilan Keluarga',
+            'rencana_pengiriman_uang' => 'Rencana Pengiriman Uang',
+            'pendidikan' => 'Pendidikan',
+            'pengalaman' => 'Pengalaman Kerja',
+            'keluarga' => 'Data Keluarga',
+            'sertifikat_ssw' => 'Sertifikat SSW',
+        ];
+    }
+
+    private static function dataDiriMessages(): array
+    {
+        return [
+            'required' => ':attribute wajib diisi.',
+            'string' => ':attribute harus berupa teks.',
+            'max.string' => ':attribute maksimal :max karakter.',
+            'max.numeric' => ':attribute tidak boleh lebih dari :max.',
+            'min.numeric' => ':attribute tidak boleh kurang dari :min.',
+            'numeric' => ':attribute harus berupa angka.',
+            'integer' => ':attribute harus berupa bilangan bulat.',
+            'email' => ':attribute bukan format email yang valid.',
+            'date' => ':attribute bukan tanggal yang valid.',
+            'before_or_equal' => ':attribute tidak boleh melewati hari ini.',
+            'after' => ':attribute terlalu lama, periksa kembali tahunnya.',
+            'array' => ':attribute formatnya tidak valid.',
+        ];
+    }
+
+    /**
+     * Terjemahkan error database (data terlalu panjang, tipe salah, di luar
+     * jangkauan, duplikat) menjadi pesan yang menyebut kolom/isian bermasalah.
+     *
+     * @return array{0:int,1:?string,2:string}
+     */
+    private static function explainQueryException(\Illuminate\Database\QueryException $e): array
+    {
+        $msg = $e->getMessage();
+        $labels = self::dataDiriLabels();
+        $columnLabel = function (?string $col) use ($labels): ?string {
+            return $col && isset($labels[$col]) ? $labels[$col] : $col;
+        };
+
+        // Kolom database -> key payload (beda nama pada beberapa field).
+        $alias = [
+            'goldar' => 'golongan_darah', 'no_hp' => 'nomor_hp', 'no_hp_ortu' => 'kontak_ortu_hp',
+            'nama_ortu' => 'kontak_ortu_nama', 'alamat' => 'alamat_lengkap',
+        ];
+
+        if (preg_match("/Data too long for column '([^']+)'/", $msg, $m)) {
+            $field = $alias[$m[1]] ?? $m[1];
+            return [422, $field, ($columnLabel($field) ?? $field) . ' terlalu panjang. Persingkat isiannya.'];
+        }
+        if (preg_match("/(?:Out of range value|Numeric value out of range).*column '([^']+)'/i", $msg, $m)) {
+            $field = $alias[$m[1]] ?? $m[1];
+            return [422, $field, ($columnLabel($field) ?? $field) . ' di luar batas yang diizinkan.'];
+        }
+        if (preg_match("/Incorrect (?:integer|decimal|double|date|datetime|string) value.*column '([^']+)'/i", $msg, $m)) {
+            $field = $alias[$m[1]] ?? $m[1];
+            return [422, $field, ($columnLabel($field) ?? $field) . ' tidak sesuai format.'];
+        }
+        if (preg_match("/Duplicate entry '([^']*)'.*for key '([^']+)'/i", $msg, $m)) {
+            $field = str_contains($m[2], 'nik') ? 'nik' : (str_contains($m[2], 'email') ? 'email' : null);
+            return [422, $field, ($field ? ($columnLabel($field) . ' ') : 'Data ') . "sudah dipakai pengguna lain ({$m[1]})."];
+        }
+
+        return [500, null, 'Gagal menyimpan data. Silakan coba lagi atau hubungi admin.'];
     }
 
     public function absensiSaya()
