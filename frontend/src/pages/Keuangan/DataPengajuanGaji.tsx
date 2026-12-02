@@ -20,7 +20,7 @@ interface PengajuanGajiItem {
   jumlah_pertemuan?: number | null
   pertemuan_dari?: number | null
   pertemuan_sampai?: number | null
-  kelas_sensei?: { id: number; nama_kelas: string; level: string | number; batch_relasi?: { nama_batch: string } | null } | null
+  kelas_sensei?: { id: number; nama_kelas: string; level: string | number; tanggal_mulai?: string | null; tanggal_selesai?: string | null; batch_relasi?: { nama_batch: string } | null } | null
   ringkasan_kehadiran?: {
     total_kelas?: number
     kehadiran_bulan_ini?: number
@@ -89,6 +89,20 @@ function pertemuanDiajukanLabel(item: PengajuanGajiItem) {
     return `Pertemuan ${item.pertemuan_dari}–${item.pertemuan_sampai}${hadir}`
   }
   return item.jumlah_pertemuan != null ? `${item.jumlah_pertemuan} pertemuan` : null
+}
+
+// Jumlah hari kerja (Senin–Jumat) dari tanggal mulai s/d tanggal selesai kelas
+function hariKerjaPeriode(mulai?: string | null, selesai?: string | null): number | null {
+  if (!mulai || !selesai) return null
+  const start = new Date(`${mulai.slice(0, 10)}T00:00:00`)
+  const end = new Date(`${selesai.slice(0, 10)}T00:00:00`)
+  if (isNaN(start.getTime()) || isNaN(end.getTime()) || end < start) return null
+  let n = 0
+  for (const d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
+    const day = d.getDay()
+    if (day !== 0 && day !== 6) n++
+  }
+  return n
 }
 
 function formatTanggalRiwayat(dateStr: string) {
@@ -552,9 +566,9 @@ export default function DataPengajuanGaji() {
                     {/* Ringkasan */}
                     <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                       <div className="border border-[#dadce0] bg-white px-3 py-2">
-                        <p className="text-[10px] font-medium text-[#80868b]">Hadir Bulan Ini</p>
+                        <p className="text-[10px] font-medium text-[#80868b]">Hari Kerja Periode</p>
                         <p className="text-lg font-bold leading-tight text-[#202124]">
-                          {detailItem.ringkasan_kehadiran.kehadiran_bulan_ini ?? 0}
+                          {hariKerjaPeriode(detailItem.kelas_sensei?.tanggal_mulai, detailItem.kelas_sensei?.tanggal_selesai) ?? '-'}
                           <span className="ml-1 text-[11px] font-medium text-[#80868b]">hari kerja</span>
                         </p>
                       </div>
