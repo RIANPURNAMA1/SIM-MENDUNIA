@@ -68,9 +68,14 @@ class TesFisikController extends Controller
         if ($course->batch_id) {
             $q->where('id', $course->batch_id);
         } elseif (!in_array($user->role, $this->adminRoles(), true)) {
-            $ids = KelasSensei::where('user_id', $user->id)->pluck('batch_id')->filter()->unique();
-            if ($ids->isNotEmpty()) {
+            // Sensei: semua batch di cabang miliknya (bukan hanya batch yang diajar).
+            $cabangIds = collect($user->cabang_ids ?? [])->filter()->values();
+            if ($cabangIds->isEmpty()) {
+                // Cadangan bila cabang sensei belum diisi: batch yang diajarnya.
+                $ids = KelasSensei::where('user_id', $user->id)->pluck('batch_id')->filter()->unique();
                 $q->whereIn('id', $ids);
+            } else {
+                $q->whereIn('cabang_id', $cabangIds);
             }
         }
 

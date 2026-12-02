@@ -1,8 +1,8 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Calculator, X, Loader2, Search, Download, CheckCircle2, XCircle, Users, FileSpreadsheet } from 'lucide-react'
 import * as XLSX from 'xlsx'
 import { buildAccumulationPdf } from '../utils/accumulationPdf'
-import { adminQuizApi } from '../services/api'
+import { adminQuizApi, tesFisikApi } from '../services/api'
 
 interface PaketRef {
   id: number
@@ -64,15 +64,25 @@ export default function CourseAccumulationModal({ courseId, courseTitle, pakets,
   const [error, setError] = useState<string | null>(null)
   const [results, setResults] = useState<Record<number, Participant[]> | null>(null)
   const [usedPassing, setUsedPassing] = useState<number | null>(null)
+  const [batchOptions, setBatchOptions] = useState<string[] | null>(null)
+  const [batchPilih, setBatchPilih] = useState('')
+  const [usedBatch, setUsedBatch] = useState('')
   const [usedMissingZero, setUsedMissingZero] = useState(true)
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | 'lulus' | 'tidak'>('all')
+
+  // Daftar batch (sesuai cabang pengguna) untuk dipilih sebelum akumulasi dihitung.
+  useEffect(() => {
+    tesFisikApi.batches(courseId)
+      .then(r => setBatchOptions((r.data as { nama_batch: string }[]).map(b => b.nama_batch)))
+      .catch(() => setBatchOptions([]))
+  }, [courseId])
 
   const passingNum = Number(passing)
   const passingValid = passing.trim() !== '' && Number.isFinite(passingNum) && passingNum >= 0 && passingNum <= 100
 
   const hitung = async () => {
-    if (!passingValid) return
+    if (!passingValid || !batchPilih) return
     try {
       localStorage.setItem(storageKey(courseId), JSON.stringify({ passing: passingNum, missingZero }))
     } catch { /* abaikan */ }
@@ -86,6 +96,7 @@ export default function CourseAccumulationModal({ courseId, courseTitle, pakets,
       setResults(map)
       setUsedPassing(passingNum)
       setUsedMissingZero(missingZero)
+      setUsedBatch(batchPilih)
     } catch {
       setError('Gagal mengambil hasil paket soal. Coba lagi.')
     } finally {
@@ -122,8 +133,10 @@ export default function CourseAccumulationModal({ courseId, courseTitle, pakets,
       const average = divisor > 0 ? Math.round((sum / divisor) * 100) / 100 : 0
       return { ...r, done, average, lulus: done > 0 && average >= usedPassing }
     })
-    return list.sort((a, b) => b.average - a.average || a.nama.localeCompare(b.nama))
-  }, [results, pakets, usedPassing, usedMissingZero])
+    const norm = (v: string | null) => (v || '').trim().toLowerCase()
+    const dalamBatch = usedBatch === '__semua__' ? list : list.filter(r => norm(r.batch) === norm(usedBatch))
+    return dalamBatch.sort((a, b) => b.average - a.average || a.nama.localeCompare(b.nama))
+  }, [results, pakets, usedPassing, usedMissingZero, usedBatch])
 
   const visible = rows.filter(r => {
     if (statusFilter === 'lulus' && !r.lulus) return false
@@ -205,6 +218,15 @@ export default function CourseAccumulationModal({ courseId, courseTitle, pakets,
         <div className="px-5 py-4 border-b border-[#e8eaed] bg-[#f8f9fa]">
           <div className="flex flex-wrap items-end gap-4">
             <div>
+              <label className="block text-[11px] font-semibold text-[#3c4043] mb-1">Batch</label>
+              <select value={batchPilih} onChange={e => setBatchPilih(e.target.value)}
+                className="w-44 border border-[#dadce0] bg-white px-3 py-2 text-sm outline-none focus:border-[#1a73e8]">
+                <option value="">{batchOptions === null ? 'Memuat batch...' : 'Pilih batch'}</option>
+                {(batchOptions ?? []).map(n => <option key={n} value={n}>{n}</option>)}
+                {(batchOptions ?? []).length > 1 && <option value="__semua__">Semua batch</option>}
+              </select>
+            </div>
+            <div>
               <label className="block text-[11px] font-semibold text-[#3c4043] mb-1">Nilai Lulus (0–100)</label>
               <input type="number" min={0} max={100} value={passing}
                 onChange={e => setPassing(e.target.value)}
@@ -215,7 +237,7 @@ export default function CourseAccumulationModal({ courseId, courseTitle, pakets,
               <input type="checkbox" checked={missingZero} onChange={e => setMissingZero(e.target.checked)} className="w-4 h-4 accent-[#0E6187]" />
               Paket yang belum dikerjakan dihitung 0
             </label>
-            <button onClick={hitung} disabled={!passingValid || loading || pakets.length === 0}
+            <button onClick={hitung} disabled={!passingValid || !batchPilih || loading || pakets.length === 0}
               className="inline-flex items-center gap-1.5 bg-[#0E6187] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50 disabled:cursor-not-allowed">
               {loading ? <Loader2 size={14} className="animate-spin" /> : <Calculator size={14} />}
               {results ? 'Hitung Ulang' : 'Hitung Akumulasi'}
@@ -239,11 +261,11 @@ export default function CourseAccumulationModal({ courseId, courseTitle, pakets,
           ) : !results ? (
             <div className="py-16 text-center">
               <Calculator size={28} className="mx-auto text-[#dadce0] mb-2" />
-              <p className="text-sm font-medium text-[#3c4043]">Masukkan nilai lulus lalu klik Hitung Akumulasi</p>
+              <p className="text-sm font-medium text-[#3c4043]">Pilih batch dan masukkan nilai lulus, lalu klik Hitung Akumulasi</p>
               <p className="text-[11px] text-[#80868b] mt-1">Nilai seluruh paket soal di kursus ini akan digabungkan per kandidat.</p>
             </div>
           ) : rows.length === 0 ? (
-            <p className="py-16 text-center text-xs text-[#80868b]">Belum ada kandidat yang mengerjakan paket soal di kursus ini.</p>
+            <p className="py-16 text-center text-xs text-[#80868b]">Belum ada kandidat di batch ini yang mengerjakan paket soal.</p>
           ) : (
             <>
               <div className="px-5 py-3 flex flex-wrap items-center gap-2 border-b border-[#e8eaed]">
