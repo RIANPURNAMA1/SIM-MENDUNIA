@@ -85,7 +85,7 @@ function kelasDiajukanLabel(item: PengajuanGajiItem) {
 
 function pertemuanDiajukanLabel(item: PengajuanGajiItem) {
   if (item.pertemuan_dari) {
-    const hadir = item.jumlah_pertemuan != null ? ` · ${item.jumlah_pertemuan} hadir` : ''
+    const hadir = item.jumlah_pertemuan != null ? ` · ${item.jumlah_pertemuan} dihitung hadir` : ''
     return `Pertemuan ${item.pertemuan_dari}–${item.pertemuan_sampai}${hadir}`
   }
   return item.jumlah_pertemuan != null ? `${item.jumlah_pertemuan} pertemuan` : null
@@ -93,7 +93,39 @@ function pertemuanDiajukanLabel(item: PengajuanGajiItem) {
 
 function formatTanggalRiwayat(dateStr: string) {
   const d = new Date(dateStr)
-  return `${dayNames[d.getDay()]}, ${d.getDate()} ${new Intl.DateTimeFormat('id-ID', { month: 'long' }).format(d)} ${d.getFullYear()}`
+  return `${dayNames[d.getDay()]}, ${d.getDate()} ${new Intl.DateTimeFormat('id-ID', { month: 'short' }).format(d)} ${d.getFullYear()}`
+}
+
+// Label ramah + warna untuk setiap status absensi
+const statusAbsenMeta: Record<string, { label: string; badge: string; card: string; dihitung: boolean }> = {
+  'HADIR': { label: 'Hadir', badge: 'bg-[#e6f4ea] text-[#137333]', card: 'border-[#ceead6] bg-[#f3faf5] text-[#137333]', dihitung: true },
+  'TERLAMBAT': { label: 'Terlambat', badge: 'bg-[#fef7e0] text-[#b06000]', card: 'border-[#fde7a8] bg-[#fffaec] text-[#b06000]', dihitung: true },
+  'PULANG LEBIH AWAL': { label: 'Pulang Lebih Awal', badge: 'bg-[#fef7e0] text-[#b06000]', card: 'border-[#fde7a8] bg-[#fffaec] text-[#b06000]', dihitung: true },
+  'TIDAK ABSEN PULANG': { label: 'Tidak Absen Pulang', badge: 'bg-[#fff0e0] text-[#c25e00]', card: 'border-[#fcd9b0] bg-[#fff6ec] text-[#c25e00]', dihitung: false },
+  'TIDAK ADA ABSEN': { label: 'Tidak Ada Absen', badge: 'bg-[#fce8e6] text-[#d93025]', card: 'border-[#f6c7c2] bg-[#fdf3f2] text-[#d93025]', dihitung: false },
+  'IZIN': { label: 'Izin', badge: 'bg-[#e8f0fe] text-[#1a73e8]', card: 'border-[#c6d9fb] bg-[#f3f7fe] text-[#1a73e8]', dihitung: false },
+  'LIBUR': { label: 'Libur', badge: 'bg-[#f1f3f4] text-[#5f6368]', card: 'border-[#dadce0] bg-[#f8f9fa] text-[#5f6368]', dihitung: false },
+}
+
+function metaStatusAbsen(status: string | null | undefined) {
+  const key = (status || 'TIDAK ADA ABSEN').toUpperCase()
+  return statusAbsenMeta[key] || {
+    label: key.charAt(0) + key.slice(1).toLowerCase(),
+    badge: 'bg-[#fce8e6] text-[#d93025]',
+    card: 'border-[#f6c7c2] bg-[#fdf3f2] text-[#d93025]',
+    dihitung: false,
+  }
+}
+
+function ringkasStatusAbsen(riwayat: { status: string }[]) {
+  const counts = new Map<string, number>()
+  for (const r of riwayat) {
+    const key = (r.status || 'TIDAK ADA ABSEN').toUpperCase()
+    counts.set(key, (counts.get(key) || 0) + 1)
+  }
+  return Array.from(counts.entries())
+    .map(([key, n]) => ({ key, n, ...metaStatusAbsen(key) }))
+    .sort((a, b) => Number(b.dihitung) - Number(a.dihitung) || b.n - a.n)
 }
 
 export default function DataPengajuanGaji() {
@@ -517,7 +549,34 @@ export default function DataPengajuanGaji() {
 
                 {detailItem.ringkasan_kehadiran ? (
                   <div className="space-y-4">
-                    <InfoItem label="Kehadiran Bulan Ini" value={`${detailItem.ringkasan_kehadiran.kehadiran_bulan_ini ?? 0} hari absen`} />
+                    {/* Ringkasan */}
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      <div className="border border-[#dadce0] bg-white px-3 py-2">
+                        <p className="text-[10px] font-medium text-[#80868b]">Hadir Bulan Ini</p>
+                        <p className="text-lg font-bold leading-tight text-[#202124]">
+                          {detailItem.ringkasan_kehadiran.kehadiran_bulan_ini ?? 0}
+                          <span className="ml-1 text-[11px] font-medium text-[#80868b]">hari kerja</span>
+                        </p>
+                      </div>
+                      {detailItem.ringkasan_kehadiran.riwayat && detailItem.ringkasan_kehadiran.riwayat.length > 0 && (
+                        <>
+                          <div className="border border-[#dadce0] bg-white px-3 py-2">
+                            <p className="text-[10px] font-medium text-[#80868b]">Pertemuan Diajukan</p>
+                            <p className="text-lg font-bold leading-tight text-[#202124]">
+                              {detailItem.ringkasan_kehadiran.riwayat.length}
+                              <span className="ml-1 text-[11px] font-medium text-[#80868b]">pertemuan</span>
+                            </p>
+                          </div>
+                          {ringkasStatusAbsen(detailItem.ringkasan_kehadiran.riwayat).map((s) => (
+                            <div key={s.key} className={`border px-3 py-2 ${s.card}`}>
+                              <p className="text-[10px] font-medium opacity-80">{s.label}{s.dihitung ? ' ✓' : ''}</p>
+                              <p className="text-lg font-bold leading-tight">{s.n}</p>
+                            </div>
+                          ))}
+                        </>
+                      )}
+                    </div>
+                    <p className="-mt-2 text-[10px] text-[#80868b]">✓ = dihitung sebagai pertemuan hadir untuk gaji. Sabtu &amp; Minggu tidak dihitung.</p>
 
                     {detailItem.ringkasan_kehadiran.kelas_aktif && detailItem.ringkasan_kehadiran.kelas_aktif.length > 0 && (
                       <div>
@@ -548,40 +607,39 @@ export default function DataPengajuanGaji() {
                     {detailItem.ringkasan_kehadiran.riwayat && detailItem.ringkasan_kehadiran.riwayat.length > 0 ? (
                       <div>
                         <p className="mb-2 text-xs font-medium text-[#5f6368]">
-                          {detailItem.jumlah_pertemuan != null ? `Pertemuan yang Diajukan (${detailItem.ringkasan_kehadiran.riwayat.length})` : 'Riwayat Absensi'}
+                          {detailItem.jumlah_pertemuan != null ? 'Rincian Pertemuan yang Diajukan' : 'Riwayat Absensi'}
                         </p>
-                        <div className="overflow-x-auto border border-[#dadce0] bg-white">
-                          <table className="w-full min-w-[560px] border-collapse text-left text-xs text-[#3c4043]">
-                            <thead>
+                        <div className="max-h-[360px] overflow-auto border border-[#dadce0] bg-white">
+                          <table className="w-full min-w-[480px] border-collapse text-left text-xs text-[#3c4043]">
+                            <thead className="sticky top-0 z-10">
                               <tr className="bg-[#f8f9fa]">
+                                <th className="border-b border-[#dadce0] px-3 py-2 text-center font-semibold text-[#5f6368]">Ke-</th>
                                 <th className="border-b border-[#dadce0] px-3 py-2 font-semibold text-[#5f6368]">Tanggal</th>
-                                <th className="border-b border-[#dadce0] px-3 py-2 font-semibold text-[#5f6368] text-center">Pertemuan</th>
-                                <th className="border-b border-[#dadce0] px-3 py-2 font-semibold text-[#5f6368]">Masuk</th>
-                                <th className="border-b border-[#dadce0] px-3 py-2 font-semibold text-[#5f6368]">Keluar</th>
-                                <th className="border-b border-[#dadce0] px-3 py-2 font-semibold text-[#5f6368] text-center">Status</th>
+                                <th className="border-b border-[#dadce0] px-3 py-2 text-center font-semibold text-[#5f6368]">Masuk</th>
+                                <th className="border-b border-[#dadce0] px-3 py-2 text-center font-semibold text-[#5f6368]">Pulang</th>
+                                <th className="border-b border-[#dadce0] px-3 py-2 font-semibold text-[#5f6368]">Status</th>
                               </tr>
                             </thead>
                             <tbody>
-                              {detailItem.ringkasan_kehadiran.riwayat.map((r, i) => (
-                                <tr key={i} className="bg-white transition hover:bg-[#f8f9fa]">
-                                  <td className="border-b border-[#e8eaed] px-3 py-2 font-medium text-black whitespace-nowrap">{formatTanggalRiwayat(r.tanggal)}</td>
-                                  <td className="border-b border-[#e8eaed] px-3 py-2 text-center whitespace-nowrap">
-                                    <span className="inline-flex px-1.5 py-0.5 bg-[#e8f0fe] text-[#1a73e8] text-[10px] font-bold">
-                                      {r.pertemuan_ke ? `Ke-${r.pertemuan_ke}` : '—'}
-                                    </span>
-                                  </td>
-                                  <td className="border-b border-[#e8eaed] px-3 py-2 text-black tabular-nums">{r.jam_masuk ? r.jam_masuk.slice(0, 5) : '—'}</td>
-                                  <td className="border-b border-[#e8eaed] px-3 py-2 text-black tabular-nums">{r.jam_keluar ? r.jam_keluar.slice(0, 5) : '—'}</td>
-                                  <td className="border-b border-[#e8eaed] px-3 py-2 text-center">
-                                    <span className={`inline-flex px-1.5 py-0.5 text-[10px] font-bold ${
-                                      r.status === 'HADIR' ? 'bg-[#e6f4ea] text-[#137333]' :
-                                      r.status === 'TERLAMBAT' ? 'bg-[#fef7e0] text-[#b06000]' :
-                                      r.status === 'LIBUR' ? 'bg-[#f1f3f4] text-[#5f6368]' :
-                                      'bg-[#fce8e6] text-[#d93025]'
-                                    }`}>{r.status}</span>
-                                  </td>
-                                </tr>
-                              ))}
+                              {detailItem.ringkasan_kehadiran.riwayat.map((r, i) => {
+                                const m = metaStatusAbsen(r.status)
+                                return (
+                                  <tr key={i} className={`transition hover:bg-[#f1f3f4] ${i % 2 ? 'bg-[#fafbfc]' : 'bg-white'}`}>
+                                    <td className="border-b border-[#e8eaed] px-3 py-2 text-center font-bold text-[#0E6187]">{r.pertemuan_ke ?? '—'}</td>
+                                    <td className="border-b border-[#e8eaed] px-3 py-2 font-medium text-black whitespace-nowrap">{formatTanggalRiwayat(r.tanggal)}</td>
+                                    <td className="border-b border-[#e8eaed] px-3 py-2 text-center text-black tabular-nums">{r.jam_masuk ? r.jam_masuk.slice(0, 5) : <span className="text-[#bdc1c6]">—</span>}</td>
+                                    <td className="border-b border-[#e8eaed] px-3 py-2 text-center text-black tabular-nums">
+                                      {r.jam_keluar ? r.jam_keluar.slice(0, 5) : <span className="text-[#bdc1c6]">—</span>}
+                                    </td>
+                                    <td className="border-b border-[#e8eaed] px-3 py-2 whitespace-nowrap">
+                                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold ${m.badge}`}>
+                                        {m.label}
+                                      </span>
+                                      {m.dihitung && <CheckCircle2 size={12} className="ml-1 inline text-[#137333]" />}
+                                    </td>
+                                  </tr>
+                                )
+                              })}
                             </tbody>
                           </table>
                         </div>
