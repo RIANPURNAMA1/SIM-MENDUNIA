@@ -12,6 +12,7 @@ import ReactQuill from 'react-quill-new'
 import 'react-quill-new/dist/quill.snow.css'
 import GuruAccessModal from '../../components/GuruAccessModal'
 import CourseAccumulationModal from '../../components/CourseAccumulationModal'
+import TesFisikSection from '../../components/TesFisikSection'
 import { lmsAdminApi, adminCabangApi, jadwalLevelApi, adminQuizApi, cabangApi, APP_URL, quizReferenceApi } from '../../services/api'
 import { getYouTubeEmbedUrl } from '../../utils/youtube'
 import { isQuestionAudioFile, QUESTION_AUDIO_ACCEPT } from '../../utils/questionMedia'
@@ -3696,6 +3697,7 @@ const visibleBatches = filterCabang
                     )}
                   </div>
                 ) : renderPaketTable(filteredQuizPakets, 'course')}
+                <TesFisikSection courseId={activeCourse.id} canToggle={!isAdminCabang} />
               </>
             )}
           </>

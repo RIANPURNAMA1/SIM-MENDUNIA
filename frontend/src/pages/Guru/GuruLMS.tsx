@@ -15,6 +15,7 @@ import { cleanQuillHtml } from '../../utils/quillHtml'
 import Swal from 'sweetalert2'
 import KaryawanBottomNav from '../../components/KaryawanBottomNav'
 import CourseAccumulationModal from '../../components/CourseAccumulationModal'
+import TesFisikSection from '../../components/TesFisikSection'
 import GuruPaketSoal from './GuruPaketSoal'
 import GuruMateriBank from './GuruMateriBank'
 import LessonMediaFields, { LessonSlideItem } from '../../components/LessonMediaFields'
@@ -1061,8 +1062,8 @@ export default function GuruLMS() {
           )}
 
           {/* Quiz Tab - management for owners, read-only list for others */}
-          {activeTab === 'quiz' && (
-            canManage ? (
+          {activeTab === 'quiz' && (<>
+            {canManage ? (
               <GuruPaketSoal courseId={selectedCourse.id} embedded hiddenHeader onBack={() => setActiveTab('lessons')} />
             ) : (
               <div className="bg-white rounded-2xl border border-gray-200 overflow-hidden">
@@ -1220,8 +1221,9 @@ export default function GuruLMS() {
                   </div>
                 )}
               </div>
-            )
-          )}
+            )}
+            <TesFisikSection courseId={selectedCourse.id} canToggle={canManage} />
+          </>)}
         </div>
 
         {/* Lesson Modal */}

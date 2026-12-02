@@ -845,6 +845,15 @@ export const gajiApi = {
     api.post(`/gaji/${id}/status`, data),
 }
 
+export const tesFisikApi = {
+  status: (courseId: number) => api.get(`/tes-fisik/courses/${courseId}/status`),
+  toggle: (courseId: number, aktif: boolean) => api.post(`/tes-fisik/courses/${courseId}/toggle`, { aktif }),
+  batches: (courseId: number) => api.get(`/tes-fisik/courses/${courseId}/batches`),
+  rows: (courseId: number, batchId: number) => api.get(`/tes-fisik/courses/${courseId}/batches/${batchId}/rows`),
+  save: (courseId: number, siswaId: number, data: Record<string, any>) =>
+    api.post(`/tes-fisik/courses/${courseId}/siswa/${siswaId}`, data),
+}
+
 export const paymentSettingApi = {
   getSettings: () => api.get('/payment-settings'),
   updateSettings: (data: Record<string, any>) => api.put('/payment-settings', data),
