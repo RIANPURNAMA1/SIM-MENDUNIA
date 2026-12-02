@@ -62,6 +62,11 @@ class GuruDashboardController extends Controller
         $kehadiranBulanIni = AbsensiSensei::where('user_id', $user->id)
             ->whereMonth('tanggal', $bulanIni)
             ->whereYear('tanggal', $tahunIni)
+            ->pluck('tanggal')
+            ->map(fn ($t) => \Carbon\Carbon::parse($t))
+            ->reject(fn ($t) => $t->isWeekend()) // Sabtu & Minggu tidak dihitung
+            ->map(fn ($t) => $t->toDateString())
+            ->unique()
             ->count();
 
         $riwayatSensei = AbsensiSensei::where('user_id', $user->id)
