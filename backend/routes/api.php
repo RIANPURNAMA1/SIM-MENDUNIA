@@ -506,6 +506,15 @@ Route::get('/guru/penilaian-rekap/{kelasId}', [GuruDashboardController::class, '
     Route::get('/admin/pertemuan/kelas', [PertemuanController::class, 'adminIndex'])->middleware('role:MANAGER,HR,ADMIN');
     Route::get('/admin-cabang/pertemuan/kelas', [PertemuanController::class, 'adminCabangIndex'])->middleware('role:ADMIN_CABANG');
 
+    // Test Fisik kandidat (diinput sensei / admin pada kursus LMS)
+    Route::prefix('tes-fisik')->group(function () {
+        Route::get('/courses/{courseId}/status', [\App\Http\Controllers\TesFisikController::class, 'status']);
+        Route::post('/courses/{courseId}/toggle', [\App\Http\Controllers\TesFisikController::class, 'toggle']);
+        Route::get('/courses/{courseId}/batches', [\App\Http\Controllers\TesFisikController::class, 'batches']);
+        Route::get('/courses/{courseId}/batches/{batchId}/rows', [\App\Http\Controllers\TesFisikController::class, 'rows']);
+        Route::post('/courses/{courseId}/siswa/{siswaId}', [\App\Http\Controllers\TesFisikController::class, 'save']);
+    });
+
     // Guru LMS (static routes BEFORE wildcard routes)
     Route::get('/guru/lms-courses', [GuruDashboardController::class, 'lmsCourses']);
     Route::post('/guru/lms-sync-kelas', [GuruDashboardController::class, 'lmsSyncKelas']);
