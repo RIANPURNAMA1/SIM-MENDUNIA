@@ -139,6 +139,11 @@ app.listen(config.port, async () => {
   })
 })
 
+// Jangan biarkan error Baileys/jaringan yang tak tertangkap mematikan seluruh gateway
+// (proses mati = semua device WhatsApp ikut terputus).
+process.on('uncaughtException', (err) => console.error('[fatal] uncaughtException:', err))
+process.on('unhandledRejection', (err) => console.error('[fatal] unhandledRejection:', err))
+
 const shutdown = () => {
   notifier.shutdown()
   process.exit(0)

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Dumbbell, Plus, X, ArrowLeft, ChevronDown, Loader2, Save, Users, CheckCircle2 } from 'lucide-react'
+import { Dumbbell, Plus, X, ArrowLeft, ChevronDown, Loader2, Save, Users, CheckCircle2, Trophy } from 'lucide-react'
 import Swal from 'sweetalert2'
 import { tesFisikApi } from '../services/api'
+import TesFisikHasilModal from './TesFisikHasilModal'
 
 interface Acuan {
   batas: Record<string, Record<string, number>>
@@ -77,6 +78,7 @@ export default function TesFisikSection({ courseId, canToggle }: { courseId: num
   const [aktif, setAktif] = useState<boolean | null>(null)
   const [dinilai, setDinilai] = useState(0)
   const [open, setOpen] = useState(false)
+  const [openHasil, setOpenHasil] = useState(false)
 
   const loadStatus = useCallback(() => {
     tesFisikApi.status(courseId)
@@ -124,6 +126,10 @@ export default function TesFisikSection({ courseId, canToggle }: { courseId: num
               Fisik · Push Up, Squat Jump, Angkat Beban · <span className="font-semibold">{dinilai} kandidat dinilai</span>
             </p>
           </div>
+          <button onClick={() => setOpenHasil(true)}
+            className="inline-flex items-center gap-1.5 border border-[#0E6187] bg-white px-3 py-2 text-xs font-bold text-[#0E6187] hover:bg-[#e8f0fe]">
+            <Trophy size={13} /> Hasil Akumulasi
+          </button>
           <button onClick={() => setOpen(true)}
             className="inline-flex items-center gap-1.5 bg-[#0E6187] px-3 py-2 text-xs font-bold text-white hover:bg-[#0b4f6e]">
             <Dumbbell size={13} /> Input Nilai
@@ -137,6 +143,7 @@ export default function TesFisikSection({ courseId, canToggle }: { courseId: num
         </div>
       )}
 
+      {openHasil && <TesFisikHasilModal courseId={courseId} onClose={() => setOpenHasil(false)} />}
       {open && <TesFisikModal courseId={courseId} onClose={() => { setOpen(false); loadStatus() }} />}
     </>
   )

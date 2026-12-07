@@ -369,13 +369,16 @@ class DeviceState {
       clearTimeout(this.connectTimer)
       this.connectTimer = null
     }
+    this.socketId = (this.socketId || 0) + 1
     try {
+      this.sock?.ev?.removeAllListeners?.()
       this.sock?.end?.()
     } catch {
       /* abaikan */
     }
     this.sock = null
     this.reconnectAttempt = 0
+    this.replacedCount = 0
     this.connecting = false
     await this.buildSocket()
   }
@@ -399,7 +402,15 @@ class DeviceState {
       console.log(`[device ${this.slug}] Memakai versi WA ${version ? version.join('.') : '(bawaan Baileys)'}`)
 
       const socket = makeWASocket({
-        ...(version ? { version } : {}),        logger: pinoLogger,
+        ...(version ? { version } : {}),
+        logger: pinoLogger,
+        keepAliveIntervalMs: 25_000,
+        connectTimeoutMs: 60_000,
+        defaultQueryTimeoutMs: 60_000,
+        retryRequestDelayMs: 500,
+        maxMsgRetryCount: 3,
+        // Tanpa ini Baileys tidak bisa me-resend pesan yang gagal didekripsi penerima.
+        getMessage: async () => undefined,
         browser: Browsers.appropriate('SIM Mendunia'),
         auth: {
           creds: state.creds,
@@ -412,8 +423,14 @@ class DeviceState {
 
       socket.ev.on('creds.update', saveCreds)
 
+      this.socketId = (this.socketId || 0) + 1
+      const myId = this.socketId
+
       socket.ev.on('connection.update', async (update) => {
         const { connection, lastDisconnect, qr } = update
+        // Abaikan event dari socket lama (mis. setelah reconnect manual) agar tidak
+        // menimpa socket baru / memicu reconnect ganda yang berujung 440 replaced.
+        if (myId !== this.socketId) return
 
         if (qr) {
           this.status = 'qr'
@@ -438,6 +455,7 @@ class DeviceState {
           this.phone = phoneFromJid(socket.user?.id)
           this.lastConnectedAt = new Date().toISOString()
           this.reconnectAttempt = 0
+          this.replacedCount = 0
           this.sock = socket
           this.saveMeta()
           await notifier.status(this.slug, 'connected', { name: this.name, phone: this.phone })
@@ -463,8 +481,12 @@ class DeviceState {
           }
 
           if (statusCode === DisconnectReason.connectionReplaced) {
+            // Ada sesi lain (WA Web / instance gateway ganda) yang mengambil alih.
+            // Coba lagi dengan jeda panjang; bila terus bentrok, status tetap 'replaced'.
+            this.replacedCount = (this.replacedCount || 0) + 1
             this.status = 'replaced'
-            await notifier.status(this.slug, 'replaced', { name: this.name, phone: this.phone })
+            this.notify('replaced', { name: this.name, phone: this.phone })
+            if (this.replacedCount <= 3) this.scheduleReconnect(30_000)
             return
           }
 
@@ -475,18 +497,16 @@ class DeviceState {
             console.warn(
               `[device ${this.slug}] Sesi tidak bisa dipakai ulang, silakan scan QR baru`
             )
-            await notifier.status(this.slug, 'disconnected', {
-              name: this.name,
-              loggedOut: true,
-              reset: true,
-            })
+            this.notify('disconnected', { name: this.name, loggedOut: true, reset: true })
             return
           }
 
           this.status = 'disconnected'
           if (!this.loggedOut) {
-            await notifier.status(this.slug, 'disconnected', { name: this.name })
+            // Jadwalkan reconnect SEBELUM webhook agar backend yang lambat/mati
+            // tidak menunda atau menggagalkan sambung ulang.
             this.scheduleReconnect(statusCode === DisconnectReason.restartRequired ? 1000 : null)
+            this.notify('disconnected', { name: this.name })
           }
         }
       })
@@ -501,6 +521,10 @@ class DeviceState {
     } finally {
       this.connecting = false
     }
+  }
+
+  notify(status, extra) {
+    notifier.status(this.slug, status, extra).catch(() => {})
   }
 
   clearSession() {
@@ -521,11 +545,13 @@ class DeviceState {
   }
 
   scheduleReconnect(delay) {
-    const backoff = delay ?? Math.min(2000 + this.reconnectAttempt * 1000, 30000)
+    const backoff = delay ?? Math.min(2000 * 2 ** Math.min(this.reconnectAttempt, 4), 60000)
     this.reconnectAttempt += 1
     if (this.connectTimer) clearTimeout(this.connectTimer)
     this.connectTimer = setTimeout(async () => {
-      if (this.loggedOut || this.connecting || this.sock) return
+      if (this.loggedOut || this.sock) return
+      // Sedang membangun socket lain: coba lagi nanti, jangan berhenti selamanya.
+      if (this.connecting) return this.scheduleReconnect(2000)
       try {
         await this.buildSocket()
       } catch (err) {
