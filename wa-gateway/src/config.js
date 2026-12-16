@@ -12,9 +12,13 @@ function int(value, fallback) {
 
 export const config = {
   port: int(process.env.PORT, 4300),
-  gatewayToken: process.env.GATEWAY_TOKEN || 'mendunia-gateway-token',
+  // Default hanya localhost: gateway tidak perlu diakses dari luar server.
+  host: process.env.HOST || '127.0.0.1',
+  // KEAMANAN: tidak ada nilai default. Nilai lama ('mendunia-gateway-*')
+  // sudah terpublikasi di repo sehingga tidak boleh dipakai.
+  gatewayToken: process.env.GATEWAY_TOKEN || '',
   backendBaseUrl: (process.env.BACKEND_BASE_URL || 'http://localhost:8000').replace(/\/+$/, ''),
-  backendWebhookSecret: process.env.BACKEND_WEBHOOK_SECRET || 'mendunia-gateway-secret',
+  backendWebhookSecret: process.env.BACKEND_WEBHOOK_SECRET || '',
   // Override manual versi WhatsApp Web, format "2.3000.1056643362". Kosongkan = otomatis.
   waVersion: (process.env.WA_VERSION || '')
     .split('.')

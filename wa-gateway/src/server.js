@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import express from 'express'
 import { config } from './config.js'
 import deviceManager from './deviceManager.js'
@@ -7,9 +8,25 @@ const app = express()
 app.disable('x-powered-by')
 app.use(express.json({ limit: config.maxPayload }))
 
+// KEAMANAN: tolak jalan bila token/secret kosong, terlalu pendek, atau masih
+// memakai nilai lama yang sudah bocor di repo publik.
+const LEAKED_SECRETS = ['mendunia-gateway-token', 'mendunia-gateway-secret', 'ubah-saya-dengan-token-acak']
+for (const [name, value] of [['GATEWAY_TOKEN', config.gatewayToken], ['BACKEND_WEBHOOK_SECRET', config.backendWebhookSecret]]) {
+  if (!value || value.length < 24 || LEAKED_SECRETS.includes(value)) {
+    console.error(`[gateway] ${name} wajib diisi di .env dengan nilai acak minimal 24 karakter (mis. hasil: openssl rand -hex 32).`)
+    process.exit(1)
+  }
+}
+
+function safeEqual(a, b) {
+  const ba = Buffer.from(String(a ?? ''))
+  const bb = Buffer.from(String(b ?? ''))
+  return ba.length === bb.length && crypto.timingSafeEqual(ba, bb)
+}
+
 function auth(req, res, next) {
   const token = req.headers['x-gateway-token'] || req.headers['x-api-token']
-  if (!config.gatewayToken || token !== config.gatewayToken) {
+  if (!config.gatewayToken || !safeEqual(token, config.gatewayToken)) {
     return res.status(401).json({ error: 'Unauthorized' })
   }
   next()
@@ -132,8 +149,8 @@ app.delete('/api/devices/:slug', auth, asyncHandler(async (req, res) => {
   res.json({ ok: true })
 }))
 
-app.listen(config.port, async () => {
-  console.log(`[gateway] SIM Mendunia WA Gateway berjalan di http://0.0.0.0:${config.port}`)
+app.listen(config.port, config.host, async () => {
+  console.log(`[gateway] SIM Mendunia WA Gateway berjalan di http://${config.host}:${config.port}`)
   deviceManager.hydrate().catch((err) => {
     console.error('[gateway] Gagal memuat sesi tersimpan:', err.message)
   })

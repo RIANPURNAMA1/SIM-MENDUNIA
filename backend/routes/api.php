@@ -65,11 +65,14 @@ use App\Http\Controllers\BlogController;
 use App\Http\Controllers\VisitorController;
 
 // ========== API Auth (Sanctum) ==========
-Route::post('/auth/login',    [AuthController::class, 'loginApi']);
-Route::post('/auth/register', [AuthController::class, 'registerApi']);
-Route::post('/auth/forgot-password', [AuthController::class, 'forgotPasswordApi']);
-Route::post('/auth/verify-otp',      [AuthController::class, 'verifyOtpApi']);
-Route::post('/auth/reset-password',  [AuthController::class, 'resetPasswordApi']);
+// KEAMANAN: batasi percobaan (anti brute-force password / OTP).
+Route::middleware('throttle:10,1')->group(function () {
+    Route::post('/auth/login',    [AuthController::class, 'loginApi']);
+    Route::post('/auth/register', [AuthController::class, 'registerApi']);
+    Route::post('/auth/forgot-password', [AuthController::class, 'forgotPasswordApi']);
+    Route::post('/auth/verify-otp',      [AuthController::class, 'verifyOtpApi']);
+    Route::post('/auth/reset-password',  [AuthController::class, 'resetPasswordApi']);
+});
 
 // Verifikasi sertifikat: sengaja DI LUAR auth:sanctum supaya penerima
 // sertifikat (yang belum punya akun) tetap bisa memeriksa keasliannya.
@@ -83,7 +86,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/login-logs', [LoginLogController::class, 'index']);
 });
 
-Route::post('/auth/register-affiliate', [AuthController::class, 'registerAffiliate']);
+Route::post('/auth/register-affiliate', [AuthController::class, 'registerAffiliate'])->middleware('throttle:10,1');
 
 Route::post('/logout', function (Request $request) {
     if (Auth::check()) {
@@ -94,9 +97,7 @@ Route::post('/logout', function (Request $request) {
     return response()->json(['message' => 'Logout berhasil']);
 });
 
-Route::get('/tasks', [TaskController::class, 'index']);
-Route::post('/tasks/store', [TaskController::class, 'store']);
-
+// Webhook WhatsApp (StarSender) — diverifikasi di controller via secret.
 Route::post('/wa-webhook', [WaWebhookController::class, 'handle']);
 
 // Webhook dari service WhatsApp Gateway internal (Baileys) — diverifikasi via X-Webhook-Secret
@@ -114,62 +115,71 @@ Route::prefix('absensi-karyawan')->middleware('auth:sanctum')->group(function ()
     Route::post('/scan-qr', [AbsensiController::class, 'scanQrApi']);
 });
 
-// API Karyawan (tanpa auth untuk development)
-Route::prefix('karyawan')->group(function () {
-    Route::get('/', [KaryawanController::class, 'apiIndex']);
-    Route::get('/{id}', [KaryawanController::class, 'apiShow']);
-    Route::post('/', [KaryawanController::class, 'store']);
-    Route::post('/{id}', [KaryawanController::class, 'update']);
-    Route::delete('/{id}', [KaryawanController::class, 'destroy']);
-    Route::patch('/{id}/toggle-status', [KaryawanController::class, 'toggleStatus']);
-    Route::patch('/{id}/toggle-khusus', [KaryawanController::class, 'toggleKhusus']);
-});
+// Referensi cabang: dipakai juga oleh form kandidat, cukup wajib login.
+Route::get('/cabang', [CabangController::class, 'apiList'])->middleware('auth:sanctum');
 
-// CRUD Divisi
-Route::get('/divisi', [DivisiController::class, 'apiList']);
-Route::post('/divisi', [DivisiController::class, 'store']);
-Route::put('/divisi/{id}', [DivisiController::class, 'update']);
-Route::delete('/divisi/{id}', [DivisiController::class, 'destroy']);
+// KEAMANAN: sebelumnya grup ini terbuka tanpa login ("tanpa auth untuk
+// development"). Sekarang wajib login sebagai pengguna internal.
+Route::middleware(['auth:sanctum', 'internal'])->group(function () {
+    Route::get('/tasks', [TaskController::class, 'index']);
+    Route::post('/tasks/store', [TaskController::class, 'store']);
 
-// CRUD Cabang
-Route::get('/cabang', [CabangController::class, 'apiList']);
-Route::post('/cabang', [CabangController::class, 'apiStore']);
-Route::put('/cabang/{id}', [CabangController::class, 'apiUpdate']);
-Route::delete('/cabang/{id}', [CabangController::class, 'apiDestroy']);
-Route::post('/cabang/{id}/sync-penempatan', [CabangController::class, 'syncPenempatan']);
+    // API Karyawan
+    Route::prefix('karyawan')->group(function () {
+        Route::get('/', [KaryawanController::class, 'apiIndex']);
+        Route::get('/{id}', [KaryawanController::class, 'apiShow']);
+        Route::post('/', [KaryawanController::class, 'store']);
+        Route::post('/{id}', [KaryawanController::class, 'update']);
+        Route::delete('/{id}', [KaryawanController::class, 'destroy']);
+        Route::patch('/{id}/toggle-status', [KaryawanController::class, 'toggleStatus']);
+        Route::patch('/{id}/toggle-khusus', [KaryawanController::class, 'toggleKhusus']);
+    });
 
-// CRUD Shift
-Route::get('/shift', [ShiftController::class, 'apiIndex']);
-Route::post('/shift', [ShiftController::class, 'store']);
-Route::get('/shift/{id}', [ShiftController::class, 'show']);
-Route::put('/shift/{id}', [ShiftController::class, 'update']);
-Route::delete('/shift/{id}', [ShiftController::class, 'destroy']);
+    // CRUD Divisi
+    Route::get('/divisi', [DivisiController::class, 'apiList']);
+    Route::post('/divisi', [DivisiController::class, 'store']);
+    Route::put('/divisi/{id}', [DivisiController::class, 'update']);
+    Route::delete('/divisi/{id}', [DivisiController::class, 'destroy']);
 
-// CRUD ShiftJadwal
-Route::prefix('shift-jadwal')->group(function () {
-    Route::get('/{userId}', [ShiftJadwalController::class, 'getJadwalKaryawan']);
-    Route::post('/', [ShiftJadwalController::class, 'store']);
-    Route::post('/multiple', [ShiftJadwalController::class, 'createMultiple']);
-    Route::delete('/{id}', [ShiftJadwalController::class, 'destroy']);
-});
+    // CRUD Cabang
+    Route::post('/cabang', [CabangController::class, 'apiStore']);
+    Route::put('/cabang/{id}', [CabangController::class, 'apiUpdate']);
+    Route::delete('/cabang/{id}', [CabangController::class, 'apiDestroy']);
+    Route::post('/cabang/{id}/sync-penempatan', [CabangController::class, 'syncPenempatan']);
 
-// User management
-Route::prefix('user')->group(function () {
-    Route::get('/', [UserController::class, 'apiIndex']);
-    Route::post('/', [UserController::class, 'apiStore']);
-    Route::put('/{id}', [UserController::class, 'apiUpdate']);
-    Route::patch('/{id}/toggle-status', [KaryawanController::class, 'toggleStatus']);
-    Route::delete('/{id}', [UserController::class, 'destroy']);
+    // CRUD Shift
+    Route::get('/shift', [ShiftController::class, 'apiIndex']);
+    Route::post('/shift', [ShiftController::class, 'store']);
+    Route::get('/shift/{id}', [ShiftController::class, 'show']);
+    Route::put('/shift/{id}', [ShiftController::class, 'update']);
+    Route::delete('/shift/{id}', [ShiftController::class, 'destroy']);
+
+    // CRUD ShiftJadwal
+    Route::prefix('shift-jadwal')->group(function () {
+        Route::get('/{userId}', [ShiftJadwalController::class, 'getJadwalKaryawan']);
+        Route::post('/', [ShiftJadwalController::class, 'store']);
+        Route::post('/multiple', [ShiftJadwalController::class, 'createMultiple']);
+        Route::delete('/{id}', [ShiftJadwalController::class, 'destroy']);
+    });
+
+    // User management
+    Route::prefix('user')->middleware('role:HR,MANAGER,ADMIN,ADMIN_PUSAT')->group(function () {
+        Route::get('/', [UserController::class, 'apiIndex']);
+        Route::post('/', [UserController::class, 'apiStore']);
+        Route::put('/{id}', [UserController::class, 'apiUpdate']);
+        Route::patch('/{id}/toggle-status', [KaryawanController::class, 'toggleStatus']);
+        Route::delete('/{id}', [UserController::class, 'destroy']);
+    });
 });
 
 // Kehadiran
-Route::prefix('kehadiran')->group(function () {
+Route::prefix('kehadiran')->middleware(['auth:sanctum', 'internal'])->group(function () {
     Route::get('/', [KehadiranController::class, 'apiIndex']);
     Route::post('/update-status', [KehadiranController::class, 'updateStatusApi']);
 });
 
 // Kehadiran Khusus
-Route::prefix('kehadiran-khusus')->group(function () {
+Route::prefix('kehadiran-khusus')->middleware(['auth:sanctum', 'internal'])->group(function () {
     Route::get('/', [KehadiranKhususController::class, 'apiIndex']);
     Route::post('/update-status', [KehadiranKhususController::class, 'updateStatusApi']);
 });
@@ -181,8 +191,8 @@ Route::prefix('kehadiran-khusus')->group(function () {
 Route::prefix('izin')->middleware('auth:sanctum')->group(function () {
     Route::get('/', [IzinController::class, 'apiIndex']);
     Route::post('/', [IzinController::class, 'apiStore']);
-    Route::post('/{id}/approve', [IzinController::class, 'apiApprove']);
-    Route::post('/{id}/reject', [IzinController::class, 'apiReject']);
+    Route::post('/{id}/approve', [IzinController::class, 'apiApprove'])->middleware('internal');
+    Route::post('/{id}/reject', [IzinController::class, 'apiReject'])->middleware('internal');
 });
 
 // Izin Sensei (pengajuan izin mengajar & pengganti sementara)
@@ -201,25 +211,25 @@ Route::prefix('izin-sensei')->middleware('auth:sanctum')->group(function () {
 
 // Lembur
 Route::prefix('lembur')->group(function () {
-    Route::get('/', [LemburController::class, 'apiIndex']);
+    Route::get('/', [LemburController::class, 'apiIndex'])->middleware(['auth:sanctum', 'internal']);
     Route::post('/store', [LemburController::class, 'apiStore'])->middleware('auth:sanctum');
     Route::get('/aktif', [LemburController::class, 'apiAktif'])->middleware('auth:sanctum');
     Route::get('/saya', [LemburController::class, 'apiSaya'])->middleware('auth:sanctum');
-    Route::post('/{id}/status', [LemburController::class, 'apiUpdateStatus']);
+    Route::post('/{id}/status', [LemburController::class, 'apiUpdateStatus'])->middleware(['auth:sanctum', 'internal']);
 });
 
 // Hari Libur
-Route::prefix('hari-libur')->group(function () {
+Route::prefix('hari-libur')->middleware(['auth:sanctum', 'internal'])->group(function () {
     Route::get('/', [HariLiburController::class, 'apiIndex']);
     Route::post('/', [HariLiburController::class, 'apiStore']);
     Route::delete('/{id}', [HariLiburController::class, 'apiDestroy']);
 });
 
 // Rekap Absensi
-Route::get('/rekap-absensi', [RekapController::class, 'apiRekap']);
+Route::get('/rekap-absensi', [RekapController::class, 'apiRekap'])->middleware(['auth:sanctum', 'internal']);
 
 // Rekap Jadwal Shift
-Route::prefix('rekap-jadwal-shift')->group(function () {
+Route::prefix('rekap-jadwal-shift')->middleware(['auth:sanctum', 'internal'])->group(function () {
     Route::get('/{userId}', [RekapJadwalShiftController::class, 'getData']);
     Route::post('/update-status', [RekapJadwalShiftController::class, 'updateStatus']);
 });
@@ -228,7 +238,7 @@ Route::prefix('rekap-jadwal-shift')->group(function () {
 Route::get('/monitoring-lokasi', [MonitoringController::class, 'apiMonitoring'])->middleware('auth:sanctum');
 
 // Data Agenda
-Route::get('/data-agenda', [AdminAgendaController::class, 'apiIndex']);
+Route::get('/data-agenda', [AdminAgendaController::class, 'apiIndex'])->middleware(['auth:sanctum', 'internal']);
 
 // Rekap Kehadiran Sensei
 Route::prefix('rekap-kehadiran-sensei')->middleware('auth:sanctum')->group(function () {
@@ -248,7 +258,7 @@ Route::prefix('kehadiran-sensei')->middleware('auth:sanctum')->group(function ()
 });
 
 // Guru
-Route::prefix('guru')->group(function () {
+Route::prefix('guru')->middleware(['auth:sanctum', 'internal'])->group(function () {
     Route::get('/', [GuruController::class, 'apiIndex']);
     Route::post('/', [GuruController::class, 'store']);
     Route::delete('/{id}', [GuruController::class, 'destroy']);
@@ -264,7 +274,7 @@ Route::prefix('gaji')->middleware('auth:sanctum')->group(function () {
 });
 
 // Kelas Sensei
-Route::prefix('kelas-sensei')->group(function () {
+Route::prefix('kelas-sensei')->middleware(['auth:sanctum', 'internal'])->group(function () {
     Route::get('/', [KehadiranSenseiController::class, 'apiKelasIndex']);
     Route::post('/', [KehadiranSenseiController::class, 'apiKelasStore']);
     Route::put('/{id}', [KehadiranSenseiController::class, 'apiKelasUpdate']);
@@ -273,9 +283,9 @@ Route::prefix('kelas-sensei')->group(function () {
 
 // Jadwal Level
 Route::prefix('jadwal-level')->group(function () {
-    Route::get('/', [JadwalLevelController::class, 'apiIndex']);
-    Route::post('/', [JadwalLevelController::class, 'store']);
-    Route::delete('/{batchId}/{level}', [JadwalLevelController::class, 'destroy']);
+    Route::get('/', [JadwalLevelController::class, 'apiIndex'])->middleware(['auth:sanctum', 'internal']);
+    Route::post('/', [JadwalLevelController::class, 'store'])->middleware(['auth:sanctum', 'internal']);
+    Route::delete('/{batchId}/{level}', [JadwalLevelController::class, 'destroy'])->middleware(['auth:sanctum', 'internal']);
 
     // Approval jadwal level (MANAGER/HR/ADMIN)
     Route::middleware(['role:MANAGER,HR,ADMIN'])->group(function () {
@@ -287,12 +297,12 @@ Route::prefix('jadwal-level')->group(function () {
 
 // Siswa
 Route::prefix('siswa')->group(function () {
-    Route::get('/', [SiswaController::class, 'apiIndex']);
-    Route::post('/', [SiswaController::class, 'store']);
-    Route::post('/bulk-delete', [SiswaController::class, 'bulkDelete']);
-    Route::post('/bulk-update-shift', [SiswaController::class, 'bulkUpdateShift']);
-    Route::post('/import', [SiswaController::class, 'import']);
-    Route::post('/import-ai', [SiswaController::class, 'importAi']);
+    Route::get('/', [SiswaController::class, 'apiIndex'])->middleware(['auth:sanctum', 'internal']);
+    Route::post('/', [SiswaController::class, 'store'])->middleware(['auth:sanctum', 'internal']);
+    Route::post('/bulk-delete', [SiswaController::class, 'bulkDelete'])->middleware(['auth:sanctum', 'internal']);
+    Route::post('/bulk-update-shift', [SiswaController::class, 'bulkUpdateShift'])->middleware(['auth:sanctum', 'internal']);
+    Route::post('/import', [SiswaController::class, 'import'])->middleware(['auth:sanctum', 'internal']);
+    Route::post('/import-ai', [SiswaController::class, 'importAi'])->middleware(['auth:sanctum', 'internal']);
     Route::post('/profile', [SiswaDashboardController::class, 'updateProfile'])->middleware('auth:sanctum');
     Route::post('/data-diri', [SiswaDashboardController::class, 'storeDataDiri'])->middleware('auth:sanctum');
     Route::post('/data-diri/dokumen', [SiswaDashboardController::class, 'uploadDokumenDataDiri'])->middleware('auth:sanctum');
@@ -306,17 +316,17 @@ Route::prefix('siswa')->group(function () {
     Route::post('/scan-qr', [AbsensiController::class, 'scanQrSiswa'])->middleware('auth:sanctum');
     Route::get('/kontrak', [\App\Http\Controllers\KontrakController::class, 'siswaIndex'])->middleware('auth:sanctum');
     Route::post('/kontrak/{id}/upload', [\App\Http\Controllers\KontrakController::class, 'uploadTandaTangan'])->middleware('auth:sanctum');
-    Route::post('/{id}', [SiswaController::class, 'update']);
-    Route::delete('/{id}', [SiswaController::class, 'destroy']);
-    Route::post('/{id}/toggle-status', [SiswaController::class, 'toggleStatus']);
-    Route::post('/{id}/buatkan-akun', [SiswaController::class, 'buatkanAkun']);
-    Route::post('/{id}/level-status', [SiswaController::class, 'updateLevelStatus']);
-    Route::post('/{id}/auto-level-status', [SiswaController::class, 'autoLevelStatus']);
+    Route::post('/{id}', [SiswaController::class, 'update'])->middleware(['auth:sanctum', 'internal']);
+    Route::delete('/{id}', [SiswaController::class, 'destroy'])->middleware(['auth:sanctum', 'internal']);
+    Route::post('/{id}/toggle-status', [SiswaController::class, 'toggleStatus'])->middleware(['auth:sanctum', 'internal']);
+    Route::post('/{id}/buatkan-akun', [SiswaController::class, 'buatkanAkun'])->middleware(['auth:sanctum', 'role:HR,MANAGER,ADMIN,ADMIN_PUSAT']);
+    Route::post('/{id}/level-status', [SiswaController::class, 'updateLevelStatus'])->middleware(['auth:sanctum', 'internal']);
+    Route::post('/{id}/auto-level-status', [SiswaController::class, 'autoLevelStatus'])->middleware(['auth:sanctum', 'internal']);
 });
 
 // Batch
-Route::prefix('batches')->group(function () {
-    Route::get('/', [BatchController::class, 'apiIndex']);
+Route::get('/batches', [BatchController::class, 'apiIndex'])->middleware('auth:sanctum');
+Route::prefix('batches')->middleware(['auth:sanctum', 'internal'])->group(function () {
     Route::post('/', [BatchController::class, 'store']);
     Route::post('/bulk', [BatchController::class, 'bulkStore']);
     Route::put('/{id}', [BatchController::class, 'update']);
@@ -333,7 +343,7 @@ Route::prefix('kontrak')->middleware('auth:sanctum')->group(function () {
 });
 
 // Raport Siswa
-Route::prefix('raport')->group(function () {
+Route::prefix('raport')->middleware(['auth:sanctum', 'internal'])->group(function () {
     Route::get('/{batchId}/levels', [RaportController::class, 'levels']);
     Route::get('/{batchId}/{level}', [RaportController::class, 'students']);
 });
@@ -366,7 +376,7 @@ Route::prefix('penilaian')->middleware('auth:sanctum')->group(function () {
 });
 
 // Pengaturan WA
-Route::prefix('pengaturan-wa')->group(function () {
+Route::prefix('pengaturan-wa')->middleware(['auth:sanctum', 'role:HR,MANAGER,ADMIN,ADMIN_PUSAT'])->group(function () {
     Route::get('/', [PengaturanController::class, 'apiIndex']);
     Route::post('/', [PengaturanController::class, 'apiUpdate']);
 });
@@ -374,36 +384,36 @@ Route::prefix('pengaturan-wa')->group(function () {
 // Company Profile
 Route::prefix('company-profile')->group(function () {
     Route::get('/', [CompanyProfileController::class, 'show']);
-    Route::post('/', [CompanyProfileController::class, 'update']);
+    Route::post('/', [CompanyProfileController::class, 'update'])->middleware(['auth:sanctum', 'role:HR,MANAGER,ADMIN,ADMIN_PUSAT']);
 });
 
 // AI Chat
-Route::prefix('ai-chat')->group(function () {
+Route::prefix('ai-chat')->middleware(['auth:sanctum', 'internal'])->group(function () {
     Route::post('/send', [AiChatController::class, 'send']);
     Route::post('/ask', [AiChatController::class, 'ask']);
 });
 
 // Data referensi
-Route::get('/shift-aktif', [ShiftController::class, 'apiAktif']);
+Route::get('/shift-aktif', [ShiftController::class, 'apiAktif'])->middleware('auth:sanctum');
 
 // ========== Affiliate & Program ==========
 Route::prefix('products')->group(function () {
-    Route::get('/', [ProductController::class, 'index']);
+    Route::get('/', [ProductController::class, 'index'])->middleware('auth:sanctum');
     Route::get('/public/{slug}', [ProductController::class, 'showBySlug']);
-    Route::post('/', [ProductController::class, 'store']);
-    Route::get('/{id}', [ProductController::class, 'show']);
-    Route::put('/{id}', [ProductController::class, 'update']);
-    Route::delete('/{id}', [ProductController::class, 'destroy']);
+    Route::post('/', [ProductController::class, 'store'])->middleware(['auth:sanctum', 'internal']);
+    Route::get('/{id}', [ProductController::class, 'show'])->middleware('auth:sanctum');
+    Route::put('/{id}', [ProductController::class, 'update'])->middleware(['auth:sanctum', 'internal']);
+    Route::delete('/{id}', [ProductController::class, 'destroy'])->middleware(['auth:sanctum', 'internal']);
 });
 
 Route::prefix('product-categories')->group(function () {
-    Route::get('/', [ProductCategoryController::class, 'index']);
-    Route::post('/', [ProductCategoryController::class, 'store']);
-    Route::put('/{id}', [ProductCategoryController::class, 'update']);
-    Route::delete('/{id}', [ProductCategoryController::class, 'destroy']);
+    Route::get('/', [ProductCategoryController::class, 'index'])->middleware('auth:sanctum');
+    Route::post('/', [ProductCategoryController::class, 'store'])->middleware(['auth:sanctum', 'internal']);
+    Route::put('/{id}', [ProductCategoryController::class, 'update'])->middleware(['auth:sanctum', 'internal']);
+    Route::delete('/{id}', [ProductCategoryController::class, 'destroy'])->middleware(['auth:sanctum', 'internal']);
 });
 
-Route::prefix('affiliate-links')->group(function () {
+Route::prefix('affiliate-links')->middleware(['auth:sanctum', 'internal'])->group(function () {
     Route::get('/', [AffiliateLinkController::class, 'index']);
     Route::post('/', [AffiliateLinkController::class, 'store']);
     Route::get('/{id}', [AffiliateLinkController::class, 'show']);
@@ -411,71 +421,71 @@ Route::prefix('affiliate-links')->group(function () {
     Route::delete('/{id}', [AffiliateLinkController::class, 'destroy']);
 });
 
-Route::get('/affiliates/list', [AffiliateLinkController::class, 'listAffiliates']);
-Route::get('/affiliates/stats', [AffiliateLinkController::class, 'affiliateStats']);
-Route::get('/affiliates/{id}/detail', [AffiliateLinkController::class, 'detailAffiliate']);
+Route::get('/affiliates/list', [AffiliateLinkController::class, 'listAffiliates'])->middleware(['auth:sanctum', 'internal']);
+Route::get('/affiliates/stats', [AffiliateLinkController::class, 'affiliateStats'])->middleware(['auth:sanctum', 'internal']);
+Route::get('/affiliates/{id}/detail', [AffiliateLinkController::class, 'detailAffiliate'])->middleware(['auth:sanctum', 'internal']);
 // Public - daftar via affiliate link
 Route::post('/pendaftaran/daftar', [PendaftaranController::class, 'daftar']);
 Route::get('/affiliate-link/{kode}', [AffiliateLinkController::class, 'showByKode']);
 
 Route::middleware('auth:sanctum')->group(function () {
-    Route::get('/kandidat', [PendaftaranController::class, 'kandidat']);
-    Route::post('/kandidat', [PendaftaranController::class, 'storeKandidat']);
-    Route::post('/kandidat/import', [PendaftaranController::class, 'importKandidat']);
-    Route::post('/kandidat/bulk-delete', [PendaftaranController::class, 'bulkDeleteKandidat']);
-    Route::post('/kandidat/bulk-update-batch', [PendaftaranController::class, 'bulkUpdateBatchKandidat']);
-    Route::post('/kandidat/bulk-update-product', [PendaftaranController::class, 'bulkUpdateProductKandidat']);
-    Route::delete('/kandidat/{id}', [PendaftaranController::class, 'deleteKandidat']);
-    Route::put('/kandidat/{id}', [PendaftaranController::class, 'updateKandidat']);
-    Route::post('/kandidat/{id}/toggle-status', [PendaftaranController::class, 'toggleKandidatStatus']);
-    Route::post('/kandidat/{id}/toggle-cuti', [PendaftaranController::class, 'toggleCuti']);
-    Route::post('/kandidat/{id}/merge-job', [PendaftaranController::class, 'mergeJob']);
+    Route::get('/kandidat', [PendaftaranController::class, 'kandidat'])->middleware('internal');
+    Route::post('/kandidat', [PendaftaranController::class, 'storeKandidat'])->middleware('internal');
+    Route::post('/kandidat/import', [PendaftaranController::class, 'importKandidat'])->middleware('internal');
+    Route::post('/kandidat/bulk-delete', [PendaftaranController::class, 'bulkDeleteKandidat'])->middleware('internal');
+    Route::post('/kandidat/bulk-update-batch', [PendaftaranController::class, 'bulkUpdateBatchKandidat'])->middleware('internal');
+    Route::post('/kandidat/bulk-update-product', [PendaftaranController::class, 'bulkUpdateProductKandidat'])->middleware('internal');
+    Route::delete('/kandidat/{id}', [PendaftaranController::class, 'deleteKandidat'])->middleware('internal');
+    Route::put('/kandidat/{id}', [PendaftaranController::class, 'updateKandidat'])->middleware('internal');
+    Route::post('/kandidat/{id}/toggle-status', [PendaftaranController::class, 'toggleKandidatStatus'])->middleware('internal');
+    Route::post('/kandidat/{id}/toggle-cuti', [PendaftaranController::class, 'toggleCuti'])->middleware('internal');
+    Route::post('/kandidat/{id}/merge-job', [PendaftaranController::class, 'mergeJob'])->middleware('internal');
     Route::get('/kandidat/{id}/matching-job', [PendaftaranController::class, 'matchingJobForm']);
     Route::post('/kandidat/{id}/matching-job', [PendaftaranController::class, 'saveMatchingJob']);
 
     Route::prefix('pendaftar')->group(function () {
-        Route::get('/', [PendaftaranController::class, 'index']);
-        Route::get('/pending-count', [PendaftaranController::class, 'pendingCount']);
-        Route::get('/{id}', [PendaftaranController::class, 'show']);
+        Route::get('/', [PendaftaranController::class, 'index'])->middleware('internal');
+        Route::get('/pending-count', [PendaftaranController::class, 'pendingCount'])->middleware('internal');
+        Route::get('/{id}', [PendaftaranController::class, 'show'])->middleware('internal');
         Route::get('/{id}/invoice', [PendaftaranController::class, 'invoice']);
-        Route::post('/{id}/approve', [PendaftaranController::class, 'approve']);
-        Route::post('/{id}/reject', [PendaftaranController::class, 'reject']);
-        Route::post('/{id}/verify-payment', [PendaftaranController::class, 'verifyPayment']);
-        Route::post('/pembayaran/{pembayaranId}/reject-payment', [PendaftaranController::class, 'rejectPayment']);
+        Route::post('/{id}/approve', [PendaftaranController::class, 'approve'])->middleware('internal');
+        Route::post('/{id}/reject', [PendaftaranController::class, 'reject'])->middleware('internal');
+        Route::post('/{id}/verify-payment', [PendaftaranController::class, 'verifyPayment'])->middleware('internal');
+        Route::post('/pembayaran/{pembayaranId}/reject-payment', [PendaftaranController::class, 'rejectPayment'])->middleware('internal');
         Route::post('/{id}/bayar-all', [PendaftaranController::class, 'bayarAll']);
-        Route::post('/{id}/bayar-manual', [PendaftaranController::class, 'bayarManual']);
-        Route::post('/{id}/update-status', [PendaftaranController::class, 'updateStatus']);
-        Route::get('/pending-count', [PendaftaranController::class, 'pendingCount']);
+        Route::post('/{id}/bayar-manual', [PendaftaranController::class, 'bayarManual'])->middleware('internal');
+        Route::post('/{id}/update-status', [PendaftaranController::class, 'updateStatus'])->middleware('internal');
+        Route::get('/pending-count', [PendaftaranController::class, 'pendingCount'])->middleware('internal');
         Route::get('/{id}/riwayat-pembayaran', [PendaftaranController::class, 'riwayatPembayaran']);
-        Route::delete('/{id}', [PendaftaranController::class, 'destroy']);
+        Route::delete('/{id}', [PendaftaranController::class, 'destroy'])->middleware('internal');
     });
 
     // Tagihan: ringkasan per batch + kandidat per batch (server-side pagination)
-    Route::get('/tagihan/groups', [PendaftaranController::class, 'tagihanGroups']);
-    Route::get('/tagihan/batch/{batchId}', [PendaftaranController::class, 'tagihanBatch']);
+    Route::get('/tagihan/groups', [PendaftaranController::class, 'tagihanGroups'])->middleware('internal');
+    Route::get('/tagihan/batch/{batchId}', [PendaftaranController::class, 'tagihanBatch'])->middleware('internal');
 
-    Route::get('/closing-pasukan', [PendaftaranController::class, 'closingPasukan']);
-    Route::post('/closing-pasukan/{id}/toggle-cair', [PendaftaranController::class, 'toggleCair']);
-    Route::get('/komisi-affiliate', [PendaftaranController::class, 'komisiAffiliate']);
-    Route::post('/komisi-affiliate/{affiliateId}/bayar', [PendaftaranController::class, 'bayarKomisiAffiliate']);
-    Route::post('/recalculate-all-komisi', [PendaftaranController::class, 'recalculateAllKomisi']);
-    Route::post('/sync-no-registrasi', [PendaftaranController::class, 'syncNoRegistrasi']);
+    Route::get('/closing-pasukan', [PendaftaranController::class, 'closingPasukan'])->middleware('internal');
+    Route::post('/closing-pasukan/{id}/toggle-cair', [PendaftaranController::class, 'toggleCair'])->middleware('internal');
+    Route::get('/komisi-affiliate', [PendaftaranController::class, 'komisiAffiliate'])->middleware('internal');
+    Route::post('/komisi-affiliate/{affiliateId}/bayar', [PendaftaranController::class, 'bayarKomisiAffiliate'])->middleware('internal');
+    Route::post('/recalculate-all-komisi', [PendaftaranController::class, 'recalculateAllKomisi'])->middleware('internal');
+    Route::post('/sync-no-registrasi', [PendaftaranController::class, 'syncNoRegistrasi'])->middleware('internal');
 
-    Route::get('/pembayaran', [PendaftaranController::class, 'allPembayaran']);
-    Route::get('/pembayaran-pending', [PendaftaranController::class, 'pendingPembayaran']);
-    Route::get('/rekap-per-batch', [PendaftaranController::class, 'rekapPerBatch']);
-    Route::get('/biaya-kategori', [BiayaController::class, 'kategoriIndex']);
-    Route::post('/biaya-kategori', [BiayaController::class, 'kategoriStore']);
-    Route::put('/biaya-kategori/{id}', [BiayaController::class, 'kategoriUpdate']);
-    Route::delete('/biaya-kategori/{id}', [BiayaController::class, 'kategoriDestroy']);
+    Route::get('/pembayaran', [PendaftaranController::class, 'allPembayaran'])->middleware('internal');
+    Route::get('/pembayaran-pending', [PendaftaranController::class, 'pendingPembayaran'])->middleware('internal');
+    Route::get('/rekap-per-batch', [PendaftaranController::class, 'rekapPerBatch'])->middleware('internal');
+    Route::get('/biaya-kategori', [BiayaController::class, 'kategoriIndex'])->middleware('internal');
+    Route::post('/biaya-kategori', [BiayaController::class, 'kategoriStore'])->middleware('internal');
+    Route::put('/biaya-kategori/{id}', [BiayaController::class, 'kategoriUpdate'])->middleware('internal');
+    Route::delete('/biaya-kategori/{id}', [BiayaController::class, 'kategoriDestroy'])->middleware('internal');
     Route::get('/batch-biaya/{batchId}', [BiayaController::class, 'batchBiayaIndex']);
-    Route::post('/batch-biaya/{batchId}', [BiayaController::class, 'batchBiayaStore']);
+    Route::post('/batch-biaya/{batchId}', [BiayaController::class, 'batchBiayaStore'])->middleware('internal');
     Route::get('/pembayaran-item/{pendaftarId}', [BiayaController::class, 'pembayaranItemIndex']);
-    Route::post('/pembayaran-item/{pendaftarId}', [BiayaController::class, 'pembayaranItemStore']);
-    Route::post('/pembayaran-item/{pendaftarId}/set-lunas', [BiayaController::class, 'setLunas']);
-    Route::post('/pembayaran-item/{pendaftarId}/batal-lunas', [BiayaController::class, 'setBatalLunas']);
+    Route::post('/pembayaran-item/{pendaftarId}', [BiayaController::class, 'pembayaranItemStore'])->middleware('internal');
+    Route::post('/pembayaran-item/{pendaftarId}/set-lunas', [BiayaController::class, 'setLunas'])->middleware('internal');
+    Route::post('/pembayaran-item/{pendaftarId}/batal-lunas', [BiayaController::class, 'setBatalLunas'])->middleware('internal');
     Route::get('/affiliate-dashboard', [AffiliateDashboardController::class, 'index']);
-    Route::post('/affiliates/import', [AffiliateLinkController::class, 'importAffiliates']);
+    Route::post('/affiliates/import', [AffiliateLinkController::class, 'importAffiliates'])->middleware('internal');
     Route::post('/affiliate/my-links', [AffiliateLinkController::class, 'myLinks']);
     Route::get('/affiliate/my-links', [AffiliateLinkController::class, 'myLinksIndex']);
     Route::get('/affiliate/products-aktif', [AffiliateLinkController::class, 'availableProducts']);
@@ -685,14 +695,14 @@ Route::get('/banks', [PendaftaranController::class, 'banks']);
 Route::get('/biaya-kategori-flat', [BiayaController::class, 'kategoriIndexFlat']);
 
 // ========== Coupon / Diskon ==========
-Route::prefix('coupons')->group(function () {
+Route::prefix('coupons')->middleware(['auth:sanctum', 'internal'])->group(function () {
     Route::get('/', [CouponController::class, 'index']);
     Route::post('/', [CouponController::class, 'store']);
     Route::get('/{id}', [CouponController::class, 'show']);
     Route::put('/{id}', [CouponController::class, 'update']);
     Route::delete('/{id}', [CouponController::class, 'destroy']);
 });
-Route::post('/coupons/validate', [CouponController::class, 'validate']);
+Route::post('/coupons/validate', [CouponController::class, 'validate'])->middleware('throttle:30,1');
 
 Route::middleware('auth')->group(function () {
     Route::post('/wa-izin-send-test', [WaWebhookController::class, 'sendTest']);
@@ -873,7 +883,8 @@ Route::middleware(['auth:sanctum'])->prefix('wa-settings')->group(function () {
     Route::get('/email-stats', [\App\Http\Controllers\WaSettingController::class, 'emailStats']);
     Route::post('/test-email', [\App\Http\Controllers\WaSettingController::class, 'testEmail']);
     Route::post('/test-wa', [\App\Http\Controllers\WaSettingController::class, 'testWa']);
-    Route::post('/test-webhook', [\App\Http\Controllers\WaWebhookController::class, 'simulate']);
+    // KEAMANAN: mode execute bisa menyetujui izin/pembayaran atas nama manajer.
+    Route::post('/test-webhook', [\App\Http\Controllers\WaWebhookController::class, 'simulate'])->middleware('role:HR,MANAGER,ADMIN,ADMIN_PUSAT');
 });
 
 // ========== Notification Templates ==========
@@ -946,7 +957,7 @@ Route::middleware(['auth:sanctum'])->prefix('ai-settings')->group(function () {
 });
 
 // Redis test endpoint
-Route::get('/redis-test', function () {
+Route::middleware(['auth:sanctum', 'role:HR,MANAGER,ADMIN,ADMIN_PUSAT'])->get('/redis-test', function () {
     try {
         $key = 'redis_test_' . uniqid();
         $value = 'Redis is working at ' . now()->toDateTimeString();
@@ -983,7 +994,10 @@ Route::get('/verifikasi', [PendaftaranController::class, 'verifikasiByQuery']);
 Route::get('/verifikasi/{noInvoice}', [PendaftaranController::class, 'verifikasi']);
 
 // ========== Integrasi Sistem Penempatan (proxy) ==========
-Route::middleware(['auth:sanctum'])->prefix('penempatan')->group(function () {
+// KEAMANAN: hanya staf internal. Sebelumnya cukup login, sehingga akun SISWA/KANDIDAT
+// bisa melihat data pribadi semua kandidat dan mengubah kandidat lain. Siswa
+// menyimpan datanya sendiri lewat /siswa/data-diri.
+Route::middleware(['auth:sanctum', 'internal'])->prefix('penempatan')->group(function () {
     Route::get('/kandidat', [\App\Http\Controllers\PenempatanKandidatController::class, 'index']);
     Route::post('/kandidat', [\App\Http\Controllers\PenempatanKandidatController::class, 'store']);
     Route::get('/kandidat/{id}', [\App\Http\Controllers\PenempatanKandidatController::class, 'show']);

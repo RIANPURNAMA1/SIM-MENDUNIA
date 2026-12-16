@@ -20,11 +20,34 @@ class WaWebhookController extends Controller
         $this->wa = $wa;
     }
 
+    /**
+     * Endpoint publik POST /api/wa-webhook (gateway eksternal, mis. StarSender).
+     *
+     * KEAMANAN: sebelumnya siapa pun bisa mengirim {"from": "<no manajer>",
+     * "message": "IYA"} untuk menyetujui izin/pembayaran. Sekarang wajib
+     * menyertakan secret (header X-Webhook-Secret atau query ?secret=) yang
+     * cocok dengan WA_WEBHOOK_SECRET. Bila secret belum diatur, endpoint ditolak.
+     */
     public function handle(Request $request)
     {
-        Log::info('WA Webhook received:', $request->all());
+        $expected = (string) config('services.wa_gateway.incoming_webhook_secret', '');
+        $given = (string) ($request->header('X-Webhook-Secret') ?? $request->query('secret', ''));
 
-        $payload = $request->all();
+        if ($expected === '' || $given === '' || !hash_equals($expected, $given)) {
+            Log::warning('WA Webhook: ditolak, secret tidak valid', ['ip' => $request->ip()]);
+            return response()->json(['error' => 'Unauthorized'], 401);
+        }
+
+        return $this->processIncoming($request->except('secret'));
+    }
+
+    /**
+     * Proses pesan masuk yang SUDAH terverifikasi (dipanggil oleh handle()
+     * atau oleh webhook gateway internal setelah cek X-Webhook-Secret).
+     */
+    public function processIncoming(array $payload)
+    {
+        Log::info('WA Webhook received:', $payload);
 
         // Robust extraction: berbagai gateway WA (StarSender dkk) membungkus
         // pesan di level berbeda (data.*, message.*, senderPn/remoteJid, dll).
@@ -436,9 +459,9 @@ class WaWebhookController extends Controller
 
         // Eksekusi sungguhan: lewati ke handler webhook (bisa mengubah data)
         if ($request->boolean('execute')) {
-            $newReq = Request::create('/api/wa-webhook', 'POST', $body);
-            $newReq->headers->set('Content-Type', 'application/json');
-            $realResult = $this->handle($newReq)->getData(true);
+            // Dipanggil dari panel admin yang sudah terautentikasi (route
+            // dibatasi role admin), jadi langsung ke pemrosesan internal.
+            $realResult = $this->processIncoming(is_array($body) ? $body : [])->getData(true);
 
             return response()->json([
                 'success' => true,

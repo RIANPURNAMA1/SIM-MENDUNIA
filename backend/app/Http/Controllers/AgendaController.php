@@ -56,17 +56,23 @@ class AgendaController extends Controller
             'status_absen' => 'hadir',
         ];
 
-        // Handle base64 image from mobile camera
-        if ($request->foto && strpos($request->foto, 'data:image') === 0) {
-            $imageData = $request->foto;
+        // KEAMANAN: sebelumnya ekstensi file diambil dari input
+        // (mis. "data:image/php;base64,...") dan file ditulis ke public/,
+        // sehingga bisa dipakai menanam webshell. Sekarang isi file
+        // diverifikasi sebagai gambar dan ekstensi ditentukan server.
+        if ($request->foto && is_string($request->foto) && strpos($request->foto, 'data:image') === 0) {
+            if (! preg_match('/^data:image\/[a-zA-Z0-9.+-]+;base64,(.+)$/s', $request->foto, $matches)) {
+                return response()->json(['success' => false, 'message' => 'Format foto tidak valid.'], 422);
+            }
 
-            // Extract base64 content
-            preg_match('/data:image\/(\w+);base64,(.+)/', $imageData, $matches);
-            $extension = $matches[1] ?? 'jpg';
-            $imageData = $matches[2] ?? '';
-            $image = base64_decode($imageData);
+            $image = base64_decode($matches[1], true);
+            $extension = $image !== false ? $this->detectImageExtension($image) : null;
 
-            $filename = time().'_agenda_'.Auth::id().'.'.$extension;
+            if ($extension === null || strlen($image) > 5 * 1024 * 1024) {
+                return response()->json(['success' => false, 'message' => 'Foto harus berupa gambar JPG/PNG/WEBP maksimal 5MB.'], 422);
+            }
+
+            $filename = time().'_agenda_'.Auth::id().'_'.bin2hex(random_bytes(6)).'.'.$extension;
             $directory = public_path('uploads/agenda');
 
             if (! file_exists($directory)) {
@@ -76,8 +82,11 @@ class AgendaController extends Controller
             file_put_contents($directory.'/'.$filename, $image);
             $data['foto'] = $filename;
         } elseif ($request->hasFile('foto')) {
+            $request->validate([
+                'foto' => 'image|mimes:jpeg,png,jpg,webp|max:5120',
+            ]);
             $foto = $request->file('foto');
-            $filename = time().'_agenda_'.Auth::id().'.'.$foto->getClientOriginalExtension();
+            $filename = time().'_agenda_'.Auth::id().'_'.bin2hex(random_bytes(6)).'.'.$foto->extension();
             $foto->move(public_path('uploads/agenda'), $filename);
             $data['foto'] = $filename;
         }
@@ -133,7 +142,8 @@ class AgendaController extends Controller
             }
 
             $foto = $request->file('foto');
-            $filename = time().'_agenda_'.Auth::id().'.'.$foto->getClientOriginalExtension();
+            // Ekstensi dari isi file (bukan dari nama file klien).
+            $filename = time().'_agenda_'.Auth::id().'_'.bin2hex(random_bytes(6)).'.'.$foto->extension();
             $foto->move(public_path('uploads/agenda'), $filename);
             $updateData['foto'] = $filename;
         }
@@ -233,5 +243,24 @@ class AgendaController extends Controller
         ]);
 
         return response()->json(['success' => true, 'message' => 'Absen pulang agenda berhasil']);
+    }
+
+    /**
+     * Tentukan ekstensi dari isi biner gambar. Mengembalikan null bila
+     * bukan gambar JPG/PNG/WEBP yang valid.
+     */
+    private function detectImageExtension(string $binary): ?string
+    {
+        $info = @getimagesizefromstring($binary);
+        if ($info === false) {
+            return null;
+        }
+
+        return match ($info[2] ?? null) {
+            IMAGETYPE_JPEG => 'jpg',
+            IMAGETYPE_PNG => 'png',
+            IMAGETYPE_WEBP => 'webp',
+            default => null,
+        };
     }
 }

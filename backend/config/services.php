@@ -50,8 +50,12 @@ return [
     */
     'wa_gateway' => [
         'base_url' => env('WA_GATEWAY_BASE_URL', 'http://localhost:4300'),
-        'token' => env('WA_GATEWAY_TOKEN', 'mendunia-gateway-token'),
-        'webhook_secret' => env('WA_GATEWAY_WEBHOOK_SECRET', 'mendunia-gateway-secret'),
+        // KEAMANAN: tanpa default; nilai lama sudah terpublikasi di repo.
+        'token' => env('WA_GATEWAY_TOKEN'),
+        'webhook_secret' => env('WA_GATEWAY_WEBHOOK_SECRET'),
+        // Secret untuk webhook eksternal POST /api/wa-webhook (header
+        // X-Webhook-Secret atau query ?secret=). Kosong = endpoint ditolak.
+        'incoming_webhook_secret' => env('WA_WEBHOOK_SECRET'),
         'default_device' => env('WA_GATEWAY_DEFAULT_DEVICE'),
         'timeout' => (int) env('WA_GATEWAY_TIMEOUT', 10),
     ],

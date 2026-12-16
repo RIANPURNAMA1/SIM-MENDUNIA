@@ -86,13 +86,13 @@ PORT=4300
 
 # Token akses — WAJIB sama dengan WA_GATEWAY_TOKEN di .env backend Laravel.
 # Gunakan string acak kuat, contoh: openssl rand -hex 32
-GATEWAY_TOKEN=mendunia-gateway-token
+GATEWAY_TOKEN=<isi-dengan: openssl rand -hex 32>
 
 # Base URL backend Laravel untuk pengiriman webhook
 BACKEND_BASE_URL=https://api.sim.mendunia.id
 
 # Secret webhook — WAJIB sama dengan WA_GATEWAY_WEBHOOK_SECRET di .env backend
-BACKEND_WEBHOOK_SECRET=mendunia-gateway-secret
+BACKEND_WEBHOOK_SECRET=<isi-dengan: openssl rand -hex 32>
 
 # Direktori sesi (berisi semua device + registry.json)
 SESSION_DIR=./sessions
@@ -109,8 +109,8 @@ Cek ulang kredensial backend di `backend/.env` agar pasangannya sama:
 
 ```env
 WA_GATEWAY_BASE_URL=http://127.0.0.1:4300     # atau IP internal jika terpisah
-WA_GATEWAY_TOKEN=mendunia-gateway-token       # = GATEWAY_TOKEN
-WA_GATEWAY_WEBHOOK_SECRET=mendunia-gateway-secret
+WA_GATEWAY_TOKEN=<isi-dengan: openssl rand -hex 32>       # = GATEWAY_TOKEN
+WA_GATEWAY_WEBHOOK_SECRET=<sama dengan BACKEND_WEBHOOK_SECRET>
 WA_GATEWAY_DEFAULT_DEVICE=cs                  # slug device default
 ```
 

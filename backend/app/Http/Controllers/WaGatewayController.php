@@ -187,7 +187,9 @@ class WaGatewayController extends Controller
     public function webhook(Request $request)
     {
         $secret = $request->header('X-Webhook-Secret');
-        if (!$secret || !hash_equals($this->gateway->webhookSecret(), (string) $secret)) {
+        $expected = $this->gateway->webhookSecret();
+        // KEAMANAN: tolak bila secret belum dikonfigurasi atau masih nilai lama yang bocor.
+        if ($expected === '' || $expected === 'mendunia-gateway-secret' || !$secret || !hash_equals($expected, (string) $secret)) {
             return response()->json(['error' => 'Unauthorized'], 401);
         }
 
@@ -199,12 +201,12 @@ class WaGatewayController extends Controller
         // agar alur yang sudah ada tetap bekerja dengan gateway internal.
         if ($event === 'message' && !empty($payload['from']) && !empty($payload['text'])) {
             try {
-                $forward = Request::create('/api/wa-webhook', 'POST', [
+                // Sudah terverifikasi oleh secret di atas: proses langsung
+                // tanpa melewati pengecekan secret endpoint publik /api/wa-webhook.
+                app(WaWebhookController::class)->processIncoming([
                     'from' => $payload['from'],
                     'message' => $payload['text'],
                 ]);
-                $forward->headers->set('Content-Type', 'application/json');
-                app(WaWebhookController::class)->handle($forward);
             } catch (\Throwable $e) {
                 Log::error('WA Gateway webhook: gagal memproses pesan masuk - ' . $e->getMessage());
             }

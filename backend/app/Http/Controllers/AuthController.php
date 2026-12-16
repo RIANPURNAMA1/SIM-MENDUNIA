@@ -34,19 +34,15 @@ class AuthController extends Controller
         return view('Auth.forgot-password');
     }
 
-    // Reset password langsung
+    // KEAMANAN: reset password langsung (cukup email + password baru, tanpa
+    // verifikasi apa pun) memungkinkan siapa saja mengambil alih akun orang
+    // lain. Dinonaktifkan; gunakan alur OTP WhatsApp
+    // (/api/auth/forgot-password -> verify-otp -> reset-password).
     public function reset(Request $request)
     {
-        $request->validate([
-            'email' => 'required|email|exists:users,email',
-            'password' => 'required|min:6|confirmed',
+        return redirect()->route('password.request')->withErrors([
+            'email' => 'Reset password langsung dinonaktifkan. Gunakan fitur lupa password via WhatsApp (OTP).',
         ]);
-
-        $user = User::where('email', $request->email)->first();
-        $user->password = Hash::make($request->password);
-        $user->save();
-
-        return redirect()->route('login')->with('status', 'Password berhasil diubah. Silakan login.');
     }
 
 
@@ -99,16 +95,17 @@ class AuthController extends Controller
             'name' => 'required|string|max:100',
             'email' => 'required|email|unique:users',
             'password' => 'required|min:6|confirmed',
-            'role' => 'required|in:HR,MANAGER,KARYAWAN,KANDIDAT,ACCOUNTING',
             'cabang_id' => 'nullable|integer'
         ]);
 
+        // KEAMANAN: registrasi publik selalu KANDIDAT. Role lain (HR, MANAGER,
+        // dst.) hanya boleh dibuat oleh admin lewat manajemen user.
         User::create([
             'name' => $data['name'],
             'email' => $data['email'],
             'password' => Hash::make($data['password']),
-            'role' => $data['role'],
-            'cabang_id' => $data['cabang_id'],
+            'role' => 'KANDIDAT',
+            'cabang_id' => $data['cabang_id'] ?? null,
             'status' => 'AKTIF'
         ]);
 
@@ -184,16 +181,17 @@ class AuthController extends Controller
             'name'     => 'required|string|max:100',
             'email'    => 'required|email|unique:users',
             'password' => 'required|min:6|confirmed',
-            'role'     => 'required|in:HR,MANAGER,KARYAWAN,KANDIDAT',
             'cabang_id'=> 'nullable|integer',
         ]);
 
+        // KEAMANAN: role tidak lagi diambil dari input; registrasi publik
+        // selalu KANDIDAT agar tidak ada yang bisa mendaftar sebagai admin.
         $user = User::create([
             'name'     => $data['name'],
             'email'    => $data['email'],
             'password' => Hash::make($data['password']),
-            'role'     => $data['role'],
-            'cabang_id'=> $data['cabang_id'],
+            'role'     => 'KANDIDAT',
+            'cabang_id'=> $data['cabang_id'] ?? null,
             'status'   => 'AKTIF',
         ]);
 

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { useState, useEffect, useRef, useCallback, useMemo, createContext, useContext } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import {
   ClipboardList, ChevronLeft, ChevronRight, Save, Send, Upload, Plus, Trash2, Loader2, FileText,
@@ -35,6 +35,135 @@ const keahlianOptions = [
   'Peternakan', 'Perikanan', 'Mengemudi', 'Logistik / Pergudangan', 'Lainnya',
 ]
 const tingkatKeahlianOptions = ['Pemula', 'Menengah', 'Mahir']
+
+// Pilihan dropdown — dipakai bersama oleh tampilan dan validasi, agar nilai lama
+// yang tidak ada di daftar (mis. data dari sistem lama) ketahuan sebelum disimpan.
+const OPT = {
+  jenisKelamin: ['Laki-laki', 'Perempuan'],
+  statusPernikahan: ['Belum Menikah', 'Menikah', 'Cerai Hidup', 'Cerai Mati'],
+  agama: ['Islam', 'Kristen', 'Katolik', 'Hindu', 'Buddha', 'Konghucu'],
+  golonganDarah: ['A', 'B', 'AB', 'O'],
+  tanganDominan: ['Kanan', 'Kiri'],
+  ukuranBaju: ['S', 'M', 'L', 'XL', 'XXL'],
+  sim: ['SIM A', 'SIM B1', 'SIM B2', 'SIM C', 'SIM D', 'SIM Internasional', 'Tidak Punya SIM'],
+  kondisiKesehatan: ['Sehat', 'Sehat dengan catatan'],
+  jenisButaWarna: ['Parsial', 'Total'],
+  pendidikanTerakhir: [
+    'SD / Sederajat', 'SMP / Sederajat', 'SMA / SMK / MA / Sederajat', 'Paket A / B / C',
+    'Diploma I / II / III / IV (D1–D4)', 'Sarjana (S1)', 'Magister (S2)', 'Doktor (S3)',
+  ],
+  levelJlpt: ['N5', 'N4', 'N3', 'N2', 'N1'],
+  levelJft: ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'],
+  levelBahasaJepang: ['Dasar', 'Menengah', 'Lancar'],
+  lamaTinggalJepang: ['2-3 tahun', '3-5 tahun'],
+  lamaKerjaPerusahaan: ['1-2 tahun', '2-3 tahun', '3-5 tahun'],
+  rencanaPulang: ['1-2 kali', '3-4 kali', 'Lainnya'],
+  sumberBiaya: ['Dana Pribadi', 'Dana Talang'],
+  biayaDisiapkan: ['5-10 Juta', '10-20 Juta', '20-30 Juta', '40-50 Juta', 'Lainnya'],
+}
+
+// ---------- Aturan validasi (dipakai langsung saat mengisi) ----------
+const NAME_RE = /^[\p{L}\s.'`-]+$/u
+const PLACE_RE = /^[\p{L}\s.,'()-]+$/u
+const KATAKANA_RE = /^[゠-ヿ　\s・ー]+$/
+const JAPANESE_RE = /[぀-ヿ㐀-鿿]/
+const PHONE_RE = /^(\+62|62|0)8\d{7,12}$/
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
+const normPhone = (s: string) => (s || '').replace(/[\s()-]/g, '')
+const ym = (bulan: string, tahun: string) => (bulan && tahun ? Number(tahun) * 12 + months.indexOf(bulan) : null)
+const nowYm = () => { const d = new Date(); return d.getFullYear() * 12 + d.getMonth() }
+const onlyDigits = (s: string) => (s || '').replace(/\D/g, '')
+
+// Format & ukuran berkas yang diterima server (lihat uploadDokumenDataDiri).
+const DOC_EXT = ['jpg', 'jpeg', 'png', 'webp', 'pdf']
+const IMG_EXT = ['jpg', 'jpeg', 'png', 'webp']
+const fmtSize = (bytes: number) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)}MB` : `${Math.ceil(bytes / 1024)}KB`)
+const fmtLimit = (kb: number) => (kb >= 1000 ? `${Math.round(kb / 1000)}MB` : `${kb}KB`)
+function checkFile(f: File, maxKB: number, kind: 'doc' | 'image'): string | null {
+  const ext = (f.name.split('.').pop() || '').toLowerCase()
+  const allowed = kind === 'image' ? IMG_EXT : DOC_EXT
+  if (!allowed.includes(ext)) {
+    return kind === 'image'
+      ? `Format .${ext || '?'} tidak diterima. Gunakan foto JPG, PNG, atau WEBP.`
+      : `Format .${ext || '?'} tidak diterima. Gunakan JPG, PNG, WEBP, atau PDF.`
+  }
+  if (f.size === 0) return 'File kosong atau rusak. Pilih file lain.'
+  if (f.size > maxKB * 1024) {
+    return `Ukuran file ${fmtSize(f.size)} melebihi batas ${fmtLimit(maxKB)}. Perkecil/kompres file lalu upload ulang.`
+  }
+  return null
+}
+
+// Contoh pada langkah Motivasi — jawaban yang sama persis dengan contoh ditolak.
+const JP_EXAMPLE: Partial<Record<string, string>> = {
+  tujuanKeJepang: '日本の製造業で働き、日本の経済発展に貢献したいと思っています。',
+  alasanKeJepang: '日本の先端技術と高い品質に惹かれ、技術を磨きたいと考えています。',
+  citaCitaSetelahJepang: '帰国後は母国の発展に貢献し、教育分野で後輩の育成に尽力したいと考えています。',
+  kelebihanDiri: '責任感が強く、チームワークを大切にする性格です。',
+  kekuranganDiri: '自分の意見をうまく伝えられないことがあります。',
+  hobi: '読書、ジョギング、料理',
+  keahlian: '野菜栽培と収穫、トラック運転、清掃作業',
+  promosiDiri: '農作業に熱意と責任をもって取り組み、個々の作物の生育を丁寧に確認します。',
+  catatanTambahan: '健康状態は良好で、定期的な健康診断の結果も良好です。',
+}
+
+// Isian per langkah, untuk menentukan langkah mana yang berisi error (mis. error dari server).
+const STEP_FIELDS: string[][] = [
+  ['cabang', 'nik', 'namaKatakana', 'namaRomaji', 'tempatLahir', 'tanggalLahir', 'umur', 'jenisKelamin', 'statusPernikahan', 'agama', 'tinggiBadan', 'beratBadan', 'golonganDarah', 'tanganDominan', 'ukuranBaju', 'lingkarPinggang', 'panjangTelapakKaki', 'sim', 'noHp', 'email', 'namaOrtu', 'noHpOrtu', 'alamatLengkap', 'alamatProvinsi', 'alamatKabupaten', 'alamatKecamatan', 'alamatDesa'],
+  ['sudahVaksin', 'kondisiKesehatan', 'catatanKesehatan', 'penglihatanKanan', 'penglihatanKiri', 'berkacamata', 'lensaKontak', 'butaWarna', 'jenisButaWarna', 'bertato', 'merokok', 'minumAlkohol', 'riwayatPenyakit'],
+  ['pendidikanTerakhir', 'tahunLulus'],
+  [],
+  ['levelJlpt', 'levelJft', 'lamaBelajarJepang', 'levelBahasaJepang', 'idPrometric', 'passwordPrometric', 'keahlianPilihan', 'sertifikatSsw'],
+  ['penghasilanKeluarga'],
+  ['pernahKeJepang', 'keluargaDiJepang', 'hubunganKeluargaJepang', 'statusKerabatJepang', 'kontakKeluargaJepang', 'kenalanDiJepang', 'detailKenalan'],
+  ['tujuanKeJepang', 'alasanKeJepang', 'citaCitaSetelahJepang', 'rencanaPengirimanUang', 'kelebihanDiri', 'kekuranganDiri', 'hobi', 'keahlian', 'promosiDiri', 'catatanTambahan', 'bersediaShift', 'bersediaLembur', 'bersediaHariLibur', 'lamaTinggalJepang', 'lamaKerjaPerusahaan', 'rencanaPulang', 'sumberBiaya', 'biayaDisiapkan'],
+  [],
+]
+const STEP_PREFIX: [string, number][] = [
+  ['SD.', 2], ['SMP.', 2], ['SMA/SMK.', 2], ['Perguruan Tinggi.', 2], ['pengalaman.', 3], ['keahlian.', 4],
+  ['Ayah.', 5], ['Ibu.', 5], ['Suami.', 5], ['Istri.', 5], ['Kakak.', 5], ['Adik.', 5], ['dokumen.', 8],
+]
+function stepOfKey(k: string): number {
+  const i = STEP_FIELDS.findIndex(list => list.includes(k))
+  if (i >= 0) return i
+  return STEP_PREFIX.find(([pre]) => k.startsWith(pre))?.[1] ?? -1
+}
+// Nama field di server (snake_case) -> nama isian di form.
+const SERVER_KEY_MAP: Record<string, string> = {
+  nomor_hp: 'noHp', email_kontak: 'email', kontak_ortu_nama: 'namaOrtu', kontak_ortu_hp: 'noHpOrtu',
+  sim_dimiliki: 'sim', cabang_sim_nama: 'cabang', nama_cabang: 'cabang', cabang_id: 'cabang',
+  sertifikat_ssw: 'sertifikatSsw', keahlian_dimiliki: 'keahlianPilihan', alamat_lengkap: 'alamatLengkap',
+}
+const snakeToCamel = (s: string) => s.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase())
+
+// true = tampilkan semua error di langkah ini (setelah klik Lanjut/Kirim atau ada error dari server).
+const ShowAllErrorsCtx = createContext(false)
+
+// Error baru tampil setelah isian disentuh (keluar dari kolom / memilih dropdown),
+// supaya siswa tidak langsung "dimarahi" saat baru mulai mengetik.
+function useTouched() {
+  const forced = useContext(ShowAllErrorsCtx)
+  const [touched, setTouched] = useState(false)
+  const handlers = {
+    onBlur: () => setTouched(true),
+    onChange: (e: React.FormEvent<HTMLDivElement>) => {
+      const t = e.target as HTMLInputElement
+      if (t.tagName === 'SELECT' || t.type === 'date' || t.type === 'checkbox') setTouched(true)
+    },
+  }
+  return [touched || forced, handlers] as const
+}
+
+const invalidCls = '[&_input]:border-red-500 [&_select]:border-red-500 [&_textarea]:border-red-500 [&_input]:bg-red-50/40 [&_select]:bg-red-50/40 [&_textarea]:bg-red-50/40'
+
+function ErrorText({ children }: { children: React.ReactNode }) {
+  return (
+    <p role="alert" className="mt-1.5 flex items-start gap-1.5 text-xs font-medium text-red-600">
+      <AlertCircle size={14} className="mt-px shrink-0" />
+      <span>{children}</span>
+    </p>
+  )
+}
 
 function currentLearningLevel(jadwalLevels: Record<string, { tanggal_mulai: string; tanggal_selesai: string }>): number {
   const today = new Date().toISOString().slice(0, 10)
@@ -88,21 +217,18 @@ interface Wilayah {
 }
 
 function Field({ label, required, error, hint, children }: { label: string; required?: boolean; error?: string; hint?: string; children: React.ReactNode }) {
+  const [touched, handlers] = useTouched()
+  const shown = touched ? error : undefined
   return (
-    <div>
+    <div {...handlers}>
       <label className="mb-1.5 block text-[13px] font-semibold text-slate-700 sm:text-xs">
         {label} {required && <span className="text-red-500" title="Wajib diisi">*</span>}
       </label>
-      <div className={error ? 'rounded-lg ring-2 ring-red-300' : ''}>{children}</div>
-      {hint && !error && (
+      <div data-invalid={shown ? 'true' : undefined} className={shown ? invalidCls : ''}>{children}</div>
+      {hint && !shown && (
         <p className="mt-1.5 text-xs text-slate-500">Contoh: 「{hint}」</p>
       )}
-      {error && (
-        <p role="alert" className="mt-1.5 flex items-start gap-1.5 text-xs font-medium text-red-600">
-          <AlertCircle size={14} className="mt-px shrink-0" />
-          <span>{error}</span>
-        </p>
-      )}
+      {shown && <ErrorText>{shown}</ErrorText>}
     </div>
   )
 }
@@ -119,25 +245,22 @@ function YesNo({ label, required, value, onChange, error }: { label: string; req
   )
 }
 
-function MonthYear({ required, bulan, tahun, onBulan, onTahun, error }: { required?: boolean; bulan: string; tahun: string; onBulan: (v: string) => void; onTahun: (v: string) => void; error?: string }) {
+function MonthYear({ required, bulan, tahun, onBulan, onTahun, error, disabled }: { required?: boolean; bulan: string; tahun: string; onBulan: (v: string) => void; onTahun: (v: string) => void; error?: string; disabled?: boolean }) {
+  const [touched, handlers] = useTouched()
+  const shown = touched ? error : undefined
   return (
-    <div>
-      <div className={`grid grid-cols-2 gap-2 ${error ? '[&_select]:ring-2 [&_select]:ring-red-300 [&_select]:border-red-300' : ''}`}>
-        <select className={inputCls} value={bulan} onChange={e => onBulan(e.target.value)}>
+    <div {...handlers}>
+      <div data-invalid={shown ? 'true' : undefined} className={`grid grid-cols-2 gap-2 ${shown ? invalidCls : ''}`}>
+        <select className={inputCls} value={bulan} disabled={disabled} onChange={e => onBulan(e.target.value)}>
           <option value="">Bulan{required ? ' *' : ''}</option>
           {months.map(m => <option key={m} value={m}>{m}</option>)}
         </select>
-        <select className={inputCls} value={tahun} onChange={e => onTahun(e.target.value)}>
+        <select className={inputCls} value={tahun} disabled={disabled} onChange={e => onTahun(e.target.value)}>
           <option value="">Tahun{required ? ' *' : ''}</option>
           {years.map(y => <option key={y} value={y}>{y}</option>)}
         </select>
       </div>
-      {error && (
-        <p className="mt-1 flex items-center gap-1 text-[11px] font-medium text-red-500">
-          <AlertCircle size={12} />
-          {error}
-        </p>
-      )}
+      {shown && <ErrorText>{shown}</ErrorText>}
     </div>
   )
 }
@@ -172,21 +295,32 @@ function FilePreview({ file }: { file: File | null }) {
   )
 }
 
-function UploadRow({ label, required, note, file, onFileChange, maxKB, error, saved }: { label: string; required?: boolean; note?: string; file: File | null; onFileChange: (f: File | null) => void; maxKB?: number; error?: string; saved?: { url?: string; nama_file?: string } | null }) {
+function UploadRow({ label, required, note, file, onFileChange, maxKB, error, saved, kind = 'doc', uploading, uploadError }: { label: string; required?: boolean; note?: string; file: File | null; onFileChange: (f: File | null) => void; maxKB?: number; error?: string; saved?: { url?: string; nama_file?: string } | null; kind?: 'doc' | 'image'; uploading?: boolean; uploadError?: string }) {
   const limit = maxKB || 500
+  const forced = useContext(ShowAllErrorsCtx)
+  // Error format/ukuran dicek SAAT memilih file, jadi tidak baru ketahuan ketika Simpan/Kirim.
+  const [pickError, setPickError] = useState<string | null>(null)
   const savedFile = saved && !file ? saved : null
   const savedIsImg = !!savedFile?.url && /\.(jpe?g|png|gif|webp|bmp)(\?|#|$)/i.test(savedFile.url)
+  const shownError = pickError || uploadError || (forced ? error : undefined)
+  const accept = kind === 'image' ? '.jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp' : '.jpg,.jpeg,.png,.webp,.pdf,image/jpeg,image/png,image/webp,application/pdf'
   return (
-    <div className={`rounded-lg border bg-slate-50/60 p-3 ${error ? 'border-red-300 ring-2 ring-red-300' : 'border-slate-200'}`}>
+    <div data-invalid={shownError ? 'true' : undefined} className={`rounded-lg border p-3 ${shownError ? 'border-red-400 bg-red-50/50' : 'border-slate-200 bg-slate-50/60'}`}>
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <p className="text-sm font-medium text-slate-700">
             {label} {required && <span className="text-red-500">*</span>}
           </p>
-          {note && <p className="text-[11px] text-slate-400">{note}</p>}
+          <p className="text-[11px] text-slate-400">
+            {note ? `${note} · ` : ''}{kind === 'image' ? 'Foto JPG/PNG/WEBP' : 'JPG/PNG/WEBP/PDF'}, maks {fmtLimit(limit)}
+          </p>
         </div>
         <div className="flex items-center gap-2">
-          {file ? (
+          {uploading ? (
+            <span className="flex items-center gap-1 text-xs font-medium text-[#0E6187]">
+              <Loader2 size={12} className="animate-spin" /> Mengunggah...
+            </span>
+          ) : file ? (
             <span className="max-w-[180px] truncate text-xs text-slate-500">{file.name}</span>
           ) : savedFile ? (
             <span className="flex max-w-[180px] items-center gap-1 truncate text-xs font-medium text-emerald-600">
@@ -196,19 +330,21 @@ function UploadRow({ label, required, note, file, onFileChange, maxKB, error, sa
           ) : (
             <span className="text-xs text-slate-400">Belum ada file</span>
           )}
-          <label className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-[#0E6187]/40 bg-white px-4 py-2 text-sm font-medium text-[#0E6187] transition hover:bg-[#0E6187]/5 sm:min-h-0 sm:py-1.5 sm:text-xs">
+          <label className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg border border-[#0E6187]/40 bg-white px-4 py-2 text-sm font-medium text-[#0E6187] transition sm:min-h-0 sm:py-1.5 sm:text-xs ${uploading ? 'cursor-wait opacity-50' : 'cursor-pointer hover:bg-[#0E6187]/5'}`}>
             <Upload size={13} />
-            Upload
+            {file || savedFile ? 'Ganti' : 'Upload'}
             <input
               type="file"
+              accept={accept}
               className="hidden"
+              disabled={uploading}
               onChange={e => {
                 const f = e.target.files?.[0] || null
-                if (f && f.size > limit * 1024) {
-                  Swal.fire({ icon: 'warning', title: 'File terlalu besar', text: `Ukuran maks ${limit}KB untuk ${label}.`, confirmButtonColor: '#0E6187' })
-                  e.target.value = ''
-                  return
-                }
+                e.target.value = ''
+                if (!f) return
+                const err = checkFile(f, limit, kind)
+                setPickError(err)
+                if (err) return
                 onFileChange(f)
               }}
             />
@@ -233,12 +369,84 @@ function UploadRow({ label, required, note, file, onFileChange, maxKB, error, sa
           </div>
         ) : null}
       </div>
-      {error && (
-        <p className="mt-1.5 flex items-center gap-1 text-xs font-medium text-red-500">
-          <AlertCircle size={12} />
-          {error}
+      {shownError && <ErrorText>{shownError}</ErrorText>}
+    </div>
+  )
+}
+
+// Daftar sertifikat SSW: yang sudah tersimpan + yang sedang/gagal diunggah.
+function SswSection({ saved, pending, jenisOf, uploadState, required, error, onAdd, onRemove }: {
+  saved: { url: string; nama_file: string }[]
+  pending: File[]
+  jenisOf: (f: File) => string | undefined
+  uploadState: Record<string, UploadStatus>
+  required: boolean
+  error?: string
+  onAdd: (f: File) => void
+  onRemove: (f: File) => void
+}) {
+  const [pickError, setPickError] = useState<string | null>(null)
+  return (
+    <div className="mt-6" data-invalid={error || pickError ? 'true' : undefined}>
+      <div className="mb-3 flex items-center justify-between">
+        <p className="text-xs font-semibold text-slate-600">
+          Sertifikat SSW {required ? <span className="text-red-500">*</span> : <span className="font-normal text-slate-400">(opsional)</span>}
         </p>
-      )}
+        <label className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50">
+          <Plus size={13} />
+          Tambah
+          <input
+            type="file"
+            className="hidden"
+            accept=".jpg,.jpeg,.png,.webp,.pdf,image/jpeg,image/png,image/webp,application/pdf"
+            onChange={e => {
+              const f = e.target.files?.[0] || null
+              e.target.value = ''
+              if (!f) return
+              const err = checkFile(f, 500, 'doc')
+              setPickError(err)
+              if (!err) onAdd(f)
+            }}
+          />
+        </label>
+      </div>
+      <p className="mb-2 text-[11px] text-slate-400">JPG/PNG/WEBP/PDF, maks 500KB per file.</p>
+      <div className="space-y-3">
+        {saved.map((sv, i) => (
+          <div key={`ssw-saved-${i}`} className="rounded-lg border border-emerald-200 bg-emerald-50/60 p-3">
+            <p className="text-xs font-semibold text-emerald-700">Sertifikat SSW #{i + 1} (sudah diupload)</p>
+            <a href={sv.url} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-[#0E6187] hover:underline">
+              <FileText size={13} />
+              <span className="max-w-[220px] truncate">{sv.nama_file || 'Lihat file'}</span>
+            </a>
+          </div>
+        ))}
+        {pending.map((file, i) => {
+          const st = uploadState[jenisOf(file) || ''] || {}
+          return (
+            <div key={`ssw-pending-${i}`} className={`rounded-lg border p-3 ${st.error ? 'border-red-400 bg-red-50/50' : 'border-slate-200 bg-slate-50/60'}`}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="max-w-[220px] truncate text-xs text-slate-600">{file.name}</span>
+                {st.uploading ? (
+                  <span className="flex items-center gap-1 text-xs font-medium text-[#0E6187]"><Loader2 size={12} className="animate-spin" /> Mengunggah...</span>
+                ) : (
+                  <button onClick={() => onRemove(file)} className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-600 transition hover:bg-red-100">
+                    <Trash2 size={12} />
+                    Hapus
+                  </button>
+                )}
+              </div>
+              {st.error && <ErrorText>{st.error} Klik Hapus lalu Tambah lagi, atau klik Simpan untuk mencoba ulang.</ErrorText>}
+            </div>
+          )
+        })}
+        {saved.length === 0 && pending.length === 0 && (
+          <p className={`rounded-lg border border-dashed py-4 text-center text-xs ${error ? 'border-red-300 text-red-500' : 'border-slate-200 text-slate-400'}`}>
+            Belum ada sertifikat SSW
+          </p>
+        )}
+      </div>
+      {(pickError || error) && <ErrorText>{pickError || error}</ErrorText>}
     </div>
   )
 }
@@ -256,7 +464,9 @@ interface Pengalaman {
   alasan_keluar: string
 }
 
-function ExperienceCard({ value, onChange, onRemove, getError, paklaring, onPaklaring, savedPaklaring }: { value: Pengalaman; onChange: (v: Pengalaman) => void; onRemove: () => void; getError?: (k: string) => string | undefined; paklaring?: File | null; onPaklaring?: (f: File | null) => void; savedPaklaring?: { url: string; nama_file: string } | null }) {
+type UploadStatus = { uploading?: boolean; error?: string }
+
+function ExperienceCard({ value, onChange, onRemove, getError, paklaring, onPaklaring, savedPaklaring, paklaringStatus }: { value: Pengalaman; onChange: (v: Pengalaman) => void; onRemove: () => void; getError?: (k: string) => string | undefined; paklaring?: File | null; onPaklaring?: (f: File | null) => void; savedPaklaring?: { url: string; nama_file: string } | null; paklaringStatus?: UploadStatus }) {
   const set = (k: keyof Pengalaman) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
     onChange({ ...value, [k]: e.target.value })
   const setBulan = (k: 'bulan_masuk' | 'tahun_masuk' | 'bulan_keluar' | 'tahun_keluar') => (v: string) => onChange({ ...value, [k]: v })
@@ -271,23 +481,36 @@ function ExperienceCard({ value, onChange, onRemove, getError, paklaring, onPakl
         </button>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Nama Perusahaan" required error={err('nama_perusahaan')}><input className={inputCls} placeholder="Nama perusahaan" value={value.nama_perusahaan} onChange={set('nama_perusahaan')} /></Field>
-        <Field label="Posisi / Jabatan" required error={err('posisi')}><input className={inputCls} placeholder="Posisi" value={value.posisi} onChange={set('posisi')} /></Field>
+        <Field label="Nama Perusahaan" required error={err('nama_perusahaan')}><input className={inputCls} maxLength={150} placeholder="Nama perusahaan" value={value.nama_perusahaan} onChange={set('nama_perusahaan')} /></Field>
+        <Field label="Posisi / Jabatan" required error={err('posisi')}><input className={inputCls} maxLength={100} placeholder="Posisi" value={value.posisi} onChange={set('posisi')} /></Field>
         <Field label="Periode Masuk" required><MonthYear required bulan={value.bulan_masuk} tahun={value.tahun_masuk} onBulan={setBulan('bulan_masuk')} onTahun={setBulan('tahun_masuk')} error={err('bulan_masuk') || err('tahun_masuk')} /></Field>
-        <Field label="Periode Keluar" required><MonthYear required bulan={value.bulan_keluar} tahun={value.tahun_keluar} onBulan={setBulan('bulan_keluar')} onTahun={setBulan('tahun_keluar')} error={err('bulan_keluar') || err('tahun_keluar')} /></Field>
+        <Field label="Periode Keluar" required={!value.masih_bekerja}>
+          <MonthYear required={!value.masih_bekerja} disabled={value.masih_bekerja} bulan={value.bulan_keluar} tahun={value.tahun_keluar} onBulan={setBulan('bulan_keluar')} onTahun={setBulan('tahun_keluar')} error={err('bulan_keluar') || err('tahun_keluar')} />
+          <label className="mt-2 inline-flex cursor-pointer items-center gap-2 text-xs text-slate-600">
+            <input
+              type="checkbox"
+              className="h-4 w-4 accent-[#0E6187]"
+              checked={value.masih_bekerja}
+              onChange={e => onChange({ ...value, masih_bekerja: e.target.checked, ...(e.target.checked ? { bulan_keluar: '', tahun_keluar: '', alasan_keluar: '' } : {}) })}
+            />
+            Masih bekerja di sini
+          </label>
+        </Field>
         <div className="sm:col-span-2">
-          <Field label="Deskripsi Pekerjaan">
-            <textarea className={`${inputCls} min-h-[70px]`} placeholder="Tugas dan tanggung jawab..." value={value.deskripsi_pekerjaan} onChange={set('deskripsi_pekerjaan')} />
+          <Field label="Deskripsi Pekerjaan" error={err('deskripsi_pekerjaan')}>
+            <textarea className={`${inputCls} min-h-[70px]`} maxLength={1000} placeholder="Tugas dan tanggung jawab..." value={value.deskripsi_pekerjaan} onChange={set('deskripsi_pekerjaan')} />
           </Field>
         </div>
-        <div className="sm:col-span-2">
-          <Field label="Alasan Keluar">
-            <textarea className={`${inputCls} min-h-[70px]`} placeholder="Alasan berhenti / keluar dari perusahaan..." value={value.alasan_keluar} onChange={set('alasan_keluar')} />
-          </Field>
-        </div>
+        {!value.masih_bekerja && (
+          <div className="sm:col-span-2">
+            <Field label="Alasan Keluar" error={err('alasan_keluar')}>
+              <textarea className={`${inputCls} min-h-[70px]`} maxLength={1000} placeholder="Alasan berhenti / keluar dari perusahaan..." value={value.alasan_keluar} onChange={set('alasan_keluar')} />
+            </Field>
+          </div>
+        )}
         {onPaklaring && (
           <div className="sm:col-span-2">
-            <UploadRow label="Sertifikasi / Paklaring" note="Opsional — Maks 500KB" maxKB={500} file={paklaring || null} onFileChange={onPaklaring} saved={savedPaklaring} />
+            <UploadRow label="Sertifikasi / Paklaring" note="Opsional" maxKB={500} file={paklaring || null} onFileChange={onPaklaring} saved={savedPaklaring} uploading={paklaringStatus?.uploading} uploadError={paklaringStatus?.error} />
           </div>
         )}
       </div>
@@ -304,29 +527,36 @@ interface Keluarga {
 }
 
 function FamilyMemberCard({ title, hubungan, value, onChange, required, getError }: { title: string; hubungan: string; value: Keluarga; onChange: (v: Keluarga) => void; required?: boolean; getError?: (k: string) => string | undefined }) {
-  const set = (k: keyof Keluarga) => (e: React.ChangeEvent<HTMLInputElement>) =>
-    onChange({ ...value, [k]: e.target.value })
   const err = (k: string) => (getError ? getError(k) : undefined)
   return (
     <div className="rounded-lg border border-slate-200 p-4">
       <p className="mb-3 text-sm font-semibold text-slate-700">{title}</p>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Nama" required={required} error={err('nama')}><input className={inputCls} placeholder="Nama" value={value.nama} onChange={set('nama')} /></Field>
-        <Field label="Usia" required={required} error={err('usia')}><input className={inputCls} placeholder="Usia" value={value.usia} onChange={set('usia')} /></Field>
-        <Field label="Pekerjaan" required={required} error={err('pekerjaan')}><input className={inputCls} placeholder="Pekerjaan" value={value.pekerjaan} onChange={set('pekerjaan')} /></Field>
-        <Field label="Penghasilan/Bulan" required={required} error={err('penghasilan')}>
-          <div className="flex">
-            <span className="inline-flex items-center rounded-l-md border border-r-0 border-slate-300 bg-slate-50 px-2.5 text-xs text-slate-500">Rp</span>
-            <input className={`${inputCls} rounded-l-none`} placeholder="0" value={value.penghasilan} onChange={set('penghasilan')} />
-          </div>
-        </Field>
-      </div>
+      <FamilyFields value={value} onChange={onChange} required={required} err={err} />
       <input type="hidden" value={hubungan} onChange={() => {}} />
     </div>
   )
 }
 
-function MultiFamily({ title, addLabel, values, onChange }: { title: string; addLabel: string; values: Keluarga[]; onChange: (v: Keluarga[]) => void }) {
+// Isian satu anggota keluarga. Usia & penghasilan hanya menerima angka.
+function FamilyFields({ value, onChange, required, err }: { value: Keluarga; onChange: (v: Keluarga) => void; required?: boolean; err: (k: string) => string | undefined }) {
+  const set = (k: keyof Keluarga, digits = false) => (e: React.ChangeEvent<HTMLInputElement>) =>
+    onChange({ ...value, [k]: digits ? onlyDigits(e.target.value) : e.target.value })
+  return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      <Field label="Nama" required error={err('nama')}><input className={inputCls} maxLength={100} placeholder="Nama" value={value.nama} onChange={set('nama')} /></Field>
+      <Field label="Usia (tahun)" required={required} error={err('usia')}><input className={inputCls} inputMode="numeric" maxLength={3} placeholder="Usia" value={value.usia} onChange={set('usia', true)} /></Field>
+      <Field label="Pekerjaan" required={required} error={err('pekerjaan')}><input className={inputCls} maxLength={100} placeholder="Pekerjaan" value={value.pekerjaan} onChange={set('pekerjaan')} /></Field>
+      <Field label="Penghasilan/Bulan" required={required} error={err('penghasilan')}>
+        <div className="flex">
+          <span className="inline-flex items-center rounded-l-md border border-r-0 border-slate-300 bg-slate-50 px-2.5 text-xs text-slate-500">Rp</span>
+          <input className={`${inputCls} rounded-l-none`} inputMode="numeric" maxLength={12} placeholder="0 (isi 0 jika tidak bekerja)" value={value.penghasilan} onChange={set('penghasilan', true)} />
+        </div>
+      </Field>
+    </div>
+  )
+}
+
+function MultiFamily({ title, addLabel, values, onChange, getError }: { title: string; addLabel: string; values: Keluarga[]; onChange: (v: Keluarga[]) => void; getError?: (k: string) => string | undefined }) {
   return (
     <div className="rounded-lg border border-slate-200 p-4">
       <div className="mb-3 flex items-center justify-between">
@@ -357,15 +587,11 @@ function MultiFamily({ title, addLabel, values, onChange }: { title: string; add
                   Hapus
                 </button>
               </div>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <input className={inputCls} placeholder="Nama" value={v.nama} onChange={e => { const n = [...values]; n[i] = { ...v, nama: e.target.value }; onChange(n) }} />
-                <input className={inputCls} placeholder="Usia" value={v.usia} onChange={e => { const n = [...values]; n[i] = { ...v, usia: e.target.value }; onChange(n) }} />
-                <input className={inputCls} placeholder="Pekerjaan" value={v.pekerjaan} onChange={e => { const n = [...values]; n[i] = { ...v, pekerjaan: e.target.value }; onChange(n) }} />
-                <div className="flex">
-                  <span className="inline-flex items-center rounded-l-md border border-r-0 border-slate-300 bg-slate-50 px-2.5 text-xs text-slate-500">Rp</span>
-                  <input className={`${inputCls} rounded-l-none`} placeholder="0" value={v.penghasilan} onChange={e => { const n = [...values]; n[i] = { ...v, penghasilan: e.target.value }; onChange(n) }} />
-                </div>
-              </div>
+              <FamilyFields
+                value={v}
+                onChange={nv => onChange(values.map((x, xi) => (xi === i ? nv : x)))}
+                err={k => (getError ? getError(`${i}.${k}`) : undefined)}
+              />
             </div>
           ))}
         </div>
@@ -391,7 +617,7 @@ interface KeahlianDetail {
   sertifikat: File | null
 }
 
-function EducationBlock({ title, value, onChange, required, getError, ijazah, onIjazah, savedIjazah }: { title: string; value: Pendidikan; onChange: (v: Pendidikan) => void; required?: boolean; getError?: (k: string) => string | undefined; ijazah?: File | null; onIjazah?: (f: File | null) => void; savedIjazah?: { url: string; nama_file: string } | null }) {
+function EducationBlock({ title, value, onChange, required, getError, ijazah, onIjazah, savedIjazah, ijazahStatus, ijazahRequired }: { title: string; value: Pendidikan; onChange: (v: Pendidikan) => void; required?: boolean; getError?: (k: string) => string | undefined; ijazah?: File | null; onIjazah?: (f: File | null) => void; savedIjazah?: { url: string; nama_file: string } | null; ijazahStatus?: UploadStatus; ijazahRequired?: boolean }) {
   const set = (k: keyof Pendidikan) => (e: React.ChangeEvent<HTMLInputElement>) => onChange({ ...value, [k]: e.target.value })
   const setBulan = (k: 'bulan_masuk' | 'tahun_masuk' | 'bulan_lulus' | 'tahun_lulus') => (v: string) => onChange({ ...value, [k]: v })
   const err = (k: string) => (getError ? getError(k) : undefined)
@@ -401,13 +627,13 @@ function EducationBlock({ title, value, onChange, required, getError, ijazah, on
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="sm:col-span-2">
           <Field label="Nama Sekolah / Universitas" required={required} error={err('nama_sekolah')}>
-            <input className={inputCls} placeholder={title} value={value.nama_sekolah} onChange={set('nama_sekolah')} />
+            <input className={inputCls} maxLength={150} placeholder={title} value={value.nama_sekolah} onChange={set('nama_sekolah')} />
           </Field>
         </div>
         {title === 'SMA/SMK' || title === 'Perguruan Tinggi' ? (
           <div className="sm:col-span-2">
-            <Field label="Jurusan">
-              <input className={inputCls} placeholder="Jurusan / Prodi" value={value.jurusan} onChange={set('jurusan')} />
+            <Field label="Jurusan" error={err('jurusan')}>
+              <input className={inputCls} maxLength={100} placeholder="Jurusan / Prodi" value={value.jurusan} onChange={set('jurusan')} />
             </Field>
           </div>
         ) : null}
@@ -420,7 +646,7 @@ function EducationBlock({ title, value, onChange, required, getError, ijazah, on
       </div>
       {onIjazah && (
         <div className="mt-3">
-          <UploadRow label={`Ijazah ${title}`} required={required} note="Maks 500KB" maxKB={500} file={ijazah || null} onFileChange={onIjazah} error={err('ijazah')} saved={savedIjazah} />
+          <UploadRow label={`Ijazah ${title}`} required={ijazahRequired ?? required} maxKB={500} file={ijazah || null} onFileChange={onIjazah} error={err('ijazah')} saved={savedIjazah} uploading={ijazahStatus?.uploading} uploadError={ijazahStatus?.error} />
         </div>
       )}
     </div>
@@ -435,10 +661,10 @@ const boolToStr = (v: any): string =>
   v === 1 || v === true ? 'Ya' : v === 0 || v === false ? 'Tidak' : ''
 
 
-const dokumenList: { jenis: string; label: string; required: boolean; maxKB: number; level2?: boolean }[] = [
+const dokumenList: { jenis: string; label: string; required: boolean; maxKB: number; level2?: boolean; kind?: 'doc' | 'image' }[] = [
   { jenis: 'sertifikat_jft', label: 'Sertifikat JFT', required: true, maxKB: 500, level2: true },
-  { jenis: 'pas_foto', label: 'Pas Foto', required: true, maxKB: 500 },
-  { jenis: 'foto_full_body', label: 'Foto Full Body', required: true, maxKB: 3000 },
+  { jenis: 'pas_foto', label: 'Pas Foto', required: true, maxKB: 500, kind: 'image' },
+  { jenis: 'foto_full_body', label: 'Foto Full Body', required: true, maxKB: 3000, kind: 'image' },
   { jenis: 'kk', label: 'Kartu Keluarga (KK)', required: true, maxKB: 500 },
   { jenis: 'ktp', label: 'KTP', required: true, maxKB: 500 },
   { jenis: 'ijazah', label: 'Ijazah', required: true, maxKB: 500, level2: true },
@@ -447,7 +673,17 @@ const dokumenList: { jenis: string; label: string; required: boolean; maxKB: num
 
 export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKandidatId?: number; onClose?: () => void } = {}) {
   const [activeStep, setActiveStep] = useState(0)
-  const [errors, setErrors] = useState<Record<string, string>>({})
+  // Error dari server (422) yang dipetakan ke isian; error biasa dihitung langsung dari isi form.
+  const [serverErrors, setServerErrors] = useState<Record<string, string>>({})
+  // Langkah yang sudah pernah dicoba Lanjut/Kirim -> semua error di langkah itu ditampilkan.
+  const [attempted, setAttempted] = useState<Set<number>>(new Set())
+  // Pesan status simpan, tampil di bilah bawah (bukan popup).
+  const [saveStatus, setSaveStatus] = useState<{ type: 'success' | 'error' | 'warning'; message: string } | null>(null)
+  // Status unggah per jenis dokumen (berkas diunggah langsung saat dipilih).
+  const [uploadState, setUploadState] = useState<Record<string, UploadStatus>>({})
+  const [keahlianLimitMsg, setKeahlianLimitMsg] = useState(false)
+  const [draftRestored, setDraftRestored] = useState(false)
+  const lastPayloadRef = useRef<any>(null)
   const [, setStatusFormulir] = useState('draft')
   const [kandidatId, setKandidatId] = useState<number | null>(null)
   const studentIdentity = useRef<{ email: string; nama: string }>({ email: '', nama: '' })
@@ -460,6 +696,7 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
   // Saat true, tanda isi form berikutnya (setelah data lama selesai dimuat) menjadi acuan "sudah tersimpan".
   const baselinePendingRef = useRef(true)
   const [sending, setSending] = useState(false)
+  const [loadError, setLoadError] = useState(false)
   const [pengalaman, setPengalaman] = useState<Pengalaman[]>([])
   const [pengalamanPaklaring, setPengalamanPaklaring] = useState<Record<number, File | null>>({})
   const [sswSelected, setSswSelected] = useState<Set<string>>(new Set())
@@ -591,13 +828,41 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
   }
 
   const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
-    const val = e.target.value
+    let val = e.target.value
+    // Saring karakter yang tidak mungkin benar sejak diketik.
+    if (key === 'nik') val = onlyDigits(val).slice(0, 16)
+    else if (key === 'penghasilanKeluarga' || key === 'rencanaPengirimanUang') val = onlyDigits(val).slice(0, 12)
+    else if (key === 'noHp' || key === 'noHpOrtu') val = val.replace(/[^\d+\s()-]/g, '').slice(0, 20)
     setForm(f => {
       const next = { ...f, [key]: val }
       if (key === 'tanggalLahir') next.umur = hitungUmur(val)
       return next
     })
-    setErrors(prev => { if (!prev[key]) return prev; const next = { ...prev }; delete next[key]; return next })
+    clearErrors(key === 'tanggalLahir' ? [key, 'umur'] : [key])
+  }
+
+  const mapServerKey = (k: string): string => {
+    const parts = k.split('.')
+    const p = lastPayloadRef.current || {}
+    const idx = Number(parts[1])
+    if (parts[0] === 'pendidikan' && parts.length === 3) {
+      const j = p.pendidikan?.[idx]?.jenjang
+      return j ? `${j}.${parts[2] === 'bulan_masuk' ? 'tahun_masuk' : parts[2] === 'bulan_lulus' ? 'tahun_lulus' : parts[2]}` : 'pendidikanTerakhir'
+    }
+    if (parts[0] === 'pengalaman' && parts.length === 3) return `pengalaman.${idx}.${parts[2] === 'bulan_masuk' ? 'tahun_masuk' : parts[2] === 'bulan_keluar' ? 'tahun_keluar' : parts[2]}`
+    if (parts[0] === 'keluarga' && parts.length === 3) {
+      const list: any[] = p.keluarga || []
+      const item = list[idx]
+      if (!item) return 'penghasilanKeluarga'
+      if (item.hubungan === 'Ayah' || item.hubungan === 'Ibu') return `${item.hubungan}.${parts[2]}`
+      const n = list.slice(0, idx).filter(x => x.hubungan === item.hubungan).length
+      return `${item.hubungan}.${n}.${parts[2]}`
+    }
+    if (parts[0] === 'keahlian_dimiliki' && parts.length === 3) {
+      const sk = p.keahlian_dimiliki?.[idx]?.keahlian
+      return sk ? `keahlian.${sk}.${parts[2] === 'lama_pengalaman' ? 'lama' : parts[2]}` : 'keahlianPilihan'
+    }
+    return SERVER_KEY_MAP[parts[0]] || snakeToCamel(parts[0])
   }
 
   const fetchKabupaten = useCallback((provId: string) => {
@@ -682,7 +947,7 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
   }
 
   const clearErrors = (keys: string[]) => {
-    setErrors(prev => {
+    setServerErrors(prev => {
       if (!keys.some(k => prev[k])) return prev
       const next = { ...prev }
       keys.forEach(k => { delete next[k] })
@@ -690,234 +955,408 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
     })
   }
 
+  // Hapus error dari server milik satu langkah (dipanggil saat isian di langkah itu diubah).
   const clearStepErrors = (step: number) => {
-    const keys = stepKeys[step] || []
-    setErrors(prev => {
+    setServerErrors(prev => {
+      const keys = Object.keys(prev).filter(k => stepOfKey(k) === step)
+      if (!keys.length) return prev
       const next = { ...prev }
-      let changed = false
-      keys.forEach(k => {
-        if (next[k]) { delete next[k]; changed = true }
-        else {
-          Object.keys(next).forEach(full => {
-            if (full.startsWith(k + '.')) { delete next[full]; changed = true }
-          })
-        }
-      })
-      return changed ? next : prev
+      keys.forEach(k => { delete next[k] })
+      return next
     })
   }
 
-  const req = (errs: Record<string, string>, key: string, v: any, label: string, extra?: string) => {
-    if (v === '' || v === null || v === undefined || v === 'Pilih...') {
-      errs[key] = extra || `${label} wajib diisi.`
-    }
+  type Errs = Record<string, string>
+  const isBlank = (v: any) => v === '' || v === null || v === undefined || (typeof v === 'string' && !v.trim())
+  const req = (errs: Errs, key: string, v: any, label: string, extra?: string) => {
+    if (isBlank(v)) errs[key] = extra || `${label} wajib diisi.`
+  }
+  const maxLen = (errs: Errs, key: string, v: any, n: number, label: string) => {
+    const len = v ? String(v).length : 0
+    if (!errs[key] && len > n) errs[key] = `${label} maksimal ${n} karakter (sekarang ${len}).`
+  }
+  const oneOf = (errs: Errs, key: string, v: any, list: string[], label: string) => {
+    if (!errs[key] && !isBlank(v) && !list.includes(v)) errs[key] = `Pilihan ${label} tidak valid. Silakan pilih ulang.`
+  }
+  const range = (errs: Errs, key: string, v: any, min: number, max: number, label: string, unit = '') => {
+    if (errs[key] || isBlank(v)) return
+    const n = Number(v)
+    if (!Number.isFinite(n)) errs[key] = `${label} harus berupa angka.`
+    else if (n < min || n > max) errs[key] = `${label} harus antara ${min.toLocaleString('id-ID')}–${max.toLocaleString('id-ID')}${unit}.`
+  }
+  const phone = (errs: Errs, key: string, v: string, label: string) => {
+    if (!errs[key] && v && !PHONE_RE.test(normPhone(v))) errs[key] = `${label} tidak valid. Gunakan nomor HP aktif, contoh 081234567890.`
+  }
+  const japanese = (errs: Errs, key: string, v: string, label: string, example?: string) => {
+    if (errs[key] || isBlank(v)) return
+    if (!JAPANESE_RE.test(v)) errs[key] = `${label} wajib ditulis dalam bahasa Jepang (hiragana/katakana/kanji).`
+    else if (example && v.replace(/^例[：:]/, '').trim() === example) errs[key] = `Jangan menyalin contoh — tulis ${label.toLowerCase()} Anda sendiri.`
+    maxLen(errs, key, v, 1000, label)
   }
 
-  const validateStep = (step: number): Record<string, string> => {
-    const errs: Record<string, string> = {}
+  const ijazahJenis: Record<string, string> = { SD: 'ijazah_sd', SMP: 'ijazah_smp', 'SMA/SMK': 'ijazah_sma', 'Perguruan Tinggi': 'ijazah_pt' }
+  const eduLevel = OPT.pendidikanTerakhir.indexOf(form.pendidikanTerakhir)
+  // Pendidikan terakhir menentukan blok yang wajib: SMA (atau lebih tinggi) -> SMA wajib, Diploma ke atas -> PT wajib.
+  const eduRequired: Record<string, boolean> = {
+    SD: true,
+    SMP: true,
+    'SMA/SMK': eduLevel === 2 || eduLevel >= 4,
+    'Perguruan Tinggi': eduLevel >= 4,
+  }
+
+  const validatePerson = (errs: Errs, prefix: string, m: Keluarga, required: boolean, label: string) => {
+    const k = (f: string) => `${prefix}.${f}`
+    const nama = String(m.nama || '').trim()
+    if (!nama) errs[k('nama')] = `Nama ${label} wajib diisi.`
+    else if (!NAME_RE.test(nama)) errs[k('nama')] = `Nama ${label} hanya boleh berisi huruf.`
+    maxLen(errs, k('nama'), nama, 100, `Nama ${label}`)
+    if (required) req(errs, k('usia'), m.usia, `Usia ${label}`)
+    range(errs, k('usia'), m.usia, 1, 120, `Usia ${label}`, ' tahun')
+    if (required) req(errs, k('pekerjaan'), m.pekerjaan, `Pekerjaan ${label}`)
+    maxLen(errs, k('pekerjaan'), m.pekerjaan, 100, `Pekerjaan ${label}`)
+    if (required) req(errs, k('penghasilan'), m.penghasilan, '', `Penghasilan ${label} wajib diisi (isi 0 jika tidak bekerja).`)
+    if (!errs[k('penghasilan')] && m.penghasilan && !/^\d+$/.test(String(m.penghasilan))) errs[k('penghasilan')] = 'Penghasilan hanya boleh berisi angka.'
+  }
+
+  const validateStep = (step: number): Errs => {
+    const errs: Errs = {}
     if (step === 0) {
       req(errs, 'cabang', form.cabang, 'Cabang Mendunia')
       req(errs, 'nik', form.nik, 'NIK')
-      if (form.nik && !/^\d{16}$/.test(form.nik)) errs.nik = 'NIK harus 16 digit angka.'
-      if (kemampuanEnabled) req(errs, 'namaKatakana', form.namaKatakana, 'Nama (Katakana)')
+      if (!errs.nik && !/^\d{16}$/.test(String(form.nik))) errs.nik = `NIK harus 16 digit angka (sekarang ${String(form.nik).length} digit).`
+      if (kemampuanEnabled) {
+        req(errs, 'namaKatakana', form.namaKatakana, 'Nama (Katakana)')
+        if (!errs.namaKatakana && !KATAKANA_RE.test(form.namaKatakana.trim())) errs.namaKatakana = 'Nama harus ditulis dengan huruf Katakana, contoh: ブディ・サントソ.'
+        maxLen(errs, 'namaKatakana', form.namaKatakana, 100, 'Nama (Katakana)')
+      }
       req(errs, 'namaRomaji', form.namaRomaji, 'Nama Lengkap')
+      if (!errs.namaRomaji && !NAME_RE.test(form.namaRomaji.trim())) errs.namaRomaji = 'Nama hanya boleh berisi huruf, spasi, titik, dan tanda petik.'
+      maxLen(errs, 'namaRomaji', form.namaRomaji, 100, 'Nama Lengkap')
       req(errs, 'tempatLahir', form.tempatLahir, 'Tempat Lahir')
+      if (!errs.tempatLahir && !PLACE_RE.test(form.tempatLahir.trim())) errs.tempatLahir = 'Tempat lahir hanya boleh berisi huruf (nama kota/kabupaten).'
+      maxLen(errs, 'tempatLahir', form.tempatLahir, 100, 'Tempat Lahir')
       req(errs, 'tanggalLahir', form.tanggalLahir, 'Tanggal Lahir')
-      req(errs, 'umur', form.umur, 'Umur')
-      if (form.umur && (Number(form.umur) < 15 || Number(form.umur) > 60)) errs.umur = 'Umur harus antara 15–60 tahun.'
+      if (!errs.tanggalLahir) {
+        const d = new Date(form.tanggalLahir)
+        const age = Number(hitungUmur(form.tanggalLahir))
+        if (isNaN(d.getTime())) errs.tanggalLahir = 'Tanggal lahir tidak valid.'
+        else if (d.getTime() > Date.now()) errs.tanggalLahir = 'Tanggal lahir tidak boleh di masa depan.'
+        else if (age < 15 || age > 60) errs.tanggalLahir = `Usia Anda ${age} tahun, sedangkan usia peserta harus 15–60 tahun. Periksa kembali tanggal lahir.`
+      }
       req(errs, 'jenisKelamin', form.jenisKelamin, 'Jenis Kelamin')
+      oneOf(errs, 'jenisKelamin', form.jenisKelamin, OPT.jenisKelamin, 'Jenis Kelamin')
       req(errs, 'statusPernikahan', form.statusPernikahan, 'Status Pernikahan')
+      oneOf(errs, 'statusPernikahan', form.statusPernikahan, OPT.statusPernikahan, 'Status Pernikahan')
       req(errs, 'agama', form.agama, 'Agama')
+      oneOf(errs, 'agama', form.agama, OPT.agama, 'Agama')
       req(errs, 'tinggiBadan', form.tinggiBadan, 'Tinggi Badan')
-      if (form.tinggiBadan && Number(form.tinggiBadan) <= 0) errs.tinggiBadan = 'Tinggi badan tidak valid.'
+      range(errs, 'tinggiBadan', form.tinggiBadan, 100, 250, 'Tinggi badan', ' cm')
       req(errs, 'beratBadan', form.beratBadan, 'Berat Badan')
-      if (form.beratBadan && Number(form.beratBadan) <= 0) errs.beratBadan = 'Berat badan tidak valid.'
+      range(errs, 'beratBadan', form.beratBadan, 30, 200, 'Berat badan', ' kg')
       req(errs, 'golonganDarah', form.golonganDarah, 'Golongan Darah')
+      oneOf(errs, 'golonganDarah', form.golonganDarah, OPT.golonganDarah, 'Golongan Darah')
       req(errs, 'tanganDominan', form.tanganDominan, 'Tangan Dominan')
+      oneOf(errs, 'tanganDominan', form.tanganDominan, OPT.tanganDominan, 'Tangan Dominan')
       req(errs, 'ukuranBaju', form.ukuranBaju, 'Ukuran Baju')
+      oneOf(errs, 'ukuranBaju', form.ukuranBaju, OPT.ukuranBaju, 'Ukuran Baju')
+      range(errs, 'lingkarPinggang', form.lingkarPinggang, 40, 200, 'Lingkar pinggang', ' cm')
+      range(errs, 'panjangTelapakKaki', form.panjangTelapakKaki, 15, 35, 'Panjang telapak kaki', ' cm')
+      oneOf(errs, 'sim', form.sim, OPT.sim, 'SIM')
       req(errs, 'noHp', form.noHp, 'Nomor HP')
-      if (form.noHp && !/^[0-9+()\s-]{8,20}$/.test(form.noHp)) errs.noHp = 'Format nomor HP tidak valid.'
-      if (!form.email) errs.email = 'Email Kontak wajib diisi.'
-      else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email)) errs.email = 'Format email tidak valid.'
+      phone(errs, 'noHp', form.noHp, 'Nomor HP')
+      req(errs, 'email', form.email, 'Email Kontak')
+      if (!errs.email && !EMAIL_RE.test(form.email.trim())) errs.email = 'Format email tidak valid, contoh: nama@gmail.com.'
+      maxLen(errs, 'email', form.email, 100, 'Email')
       req(errs, 'namaOrtu', form.namaOrtu, 'Nama Orang Tua / Wali')
+      if (!errs.namaOrtu && !NAME_RE.test(form.namaOrtu.trim())) errs.namaOrtu = 'Nama hanya boleh berisi huruf.'
+      maxLen(errs, 'namaOrtu', form.namaOrtu, 100, 'Nama Orang Tua / Wali')
       req(errs, 'noHpOrtu', form.noHpOrtu, 'No. HP Orang Tua')
+      phone(errs, 'noHpOrtu', form.noHpOrtu, 'No. HP Orang Tua')
+      if (!errs.noHpOrtu && form.noHp && normPhone(form.noHpOrtu) === normPhone(form.noHp)) errs.noHpOrtu = 'No. HP orang tua tidak boleh sama dengan nomor HP Anda.'
       req(errs, 'alamatLengkap', form.alamatLengkap, 'Alamat Lengkap')
+      if (!errs.alamatLengkap && form.alamatLengkap.trim().length < 10) errs.alamatLengkap = 'Alamat terlalu singkat. Tulis nama jalan/kampung, RT/RW, dan nomor rumah.'
+      maxLen(errs, 'alamatLengkap', form.alamatLengkap, 500, 'Alamat Lengkap')
     } else if (step === 1) {
       req(errs, 'sudahVaksin', form.sudahVaksin, 'Sudah Vaksin')
       req(errs, 'kondisiKesehatan', form.kondisiKesehatan, 'Kondisi Kesehatan')
-      if (form.kondisiKesehatan === 'Sehat dengan catatan' && !form.catatanKesehatan) errs.catatanKesehatan = 'Catatan kondisi kesehatan wajib diisi saat memilih "Sehat dengan catatan".'
+      oneOf(errs, 'kondisiKesehatan', form.kondisiKesehatan, OPT.kondisiKesehatan, 'Kondisi Kesehatan')
+      if (form.kondisiKesehatan === 'Sehat dengan catatan') req(errs, 'catatanKesehatan', form.catatanKesehatan, '', 'Catatan kondisi kesehatan wajib diisi saat memilih "Sehat dengan catatan".')
+      maxLen(errs, 'catatanKesehatan', form.catatanKesehatan, 1000, 'Catatan Kesehatan')
+      maxLen(errs, 'penglihatanKanan', form.penglihatanKanan, 50, 'Penglihatan Kanan')
+      maxLen(errs, 'penglihatanKiri', form.penglihatanKiri, 50, 'Penglihatan Kiri')
       req(errs, 'berkacamata', form.berkacamata, 'Berkacamata')
       req(errs, 'lensaKontak', form.lensaKontak, 'Lensa Kontak')
       req(errs, 'butaWarna', form.butaWarna, 'Buta Warna')
-      if (form.butaWarna === 'Ya') req(errs, 'jenisButaWarna', form.jenisButaWarna, 'Jenis Buta Warna')
+      if (form.butaWarna === 'Ya') {
+        req(errs, 'jenisButaWarna', form.jenisButaWarna, 'Jenis Buta Warna')
+        oneOf(errs, 'jenisButaWarna', form.jenisButaWarna, OPT.jenisButaWarna, 'Jenis Buta Warna')
+      }
       req(errs, 'bertato', form.bertato, 'Bertato')
       req(errs, 'merokok', form.merokok, 'Merokok')
       req(errs, 'minumAlkohol', form.minumAlkohol, 'Minum Alkohol')
-      req(errs, 'riwayatPenyakit', form.riwayatPenyakit, 'Riwayat Penyakit / Cedera')
+      req(errs, 'riwayatPenyakit', form.riwayatPenyakit, '', "Riwayat penyakit / cedera wajib diisi. Tulis 'Tidak ada' jika tidak ada.")
+      maxLen(errs, 'riwayatPenyakit', form.riwayatPenyakit, 1000, 'Riwayat Penyakit')
     } else if (step === 2) {
       req(errs, 'pendidikanTerakhir', form.pendidikanTerakhir, 'Pendidikan Terakhir')
-      ;(['SD', 'SMP'] as const).forEach(j => {
+      oneOf(errs, 'pendidikanTerakhir', form.pendidikanTerakhir, OPT.pendidikanTerakhir, 'Pendidikan Terakhir')
+      ;(['SD', 'SMP', 'SMA/SMK', 'Perguruan Tinggi'] as const).forEach(j => {
         const b = pendidikan[j]
-        if (!b.nama_sekolah) errs[`${j}.nama_sekolah`] = `Nama sekolah ${j} wajib diisi.`
-        if (!b.bulan_masuk) errs[`${j}.bulan_masuk`] = `Bulan masuk ${j} wajib diisi.`
-        if (!b.tahun_masuk) errs[`${j}.tahun_masuk`] = `Tahun masuk ${j} wajib diisi.`
-        if (!b.bulan_lulus) errs[`${j}.bulan_lulus`] = `Bulan lulus ${j} wajib diisi.`
-        if (!b.tahun_lulus) errs[`${j}.tahun_lulus`] = `Tahun lulus ${j} wajib diisi.`
-        if (!pendidikanIjazah[j] && !localDokumen[`ijazah_${j.toLowerCase()}`]) errs[`${j}.ijazah`] = `Ijazah ${j} wajib diupload.`
+        const k = (f: string) => `${j}.${f}`
+        const hasIjazah = !!pendidikanIjazah[j] || !!localDokumen[ijazahJenis[j]]
+        const must = eduRequired[j]
+        const started = !!(String(b.nama_sekolah || '').trim() || String(b.jurusan || '').trim() || b.bulan_masuk || b.tahun_masuk || b.bulan_lulus || b.tahun_lulus || hasIjazah)
+        if (!must && !started) return
+        if (!String(b.nama_sekolah || '').trim()) {
+          errs[k('nama_sekolah')] = must
+            ? `Nama sekolah ${j} wajib diisi${j === 'SD' || j === 'SMP' ? '' : ` (pendidikan terakhir Anda: ${form.pendidikanTerakhir})`}.`
+            : `Nama sekolah ${j} wajib diisi karena bagian ini sudah mulai diisi. Kosongkan semua isian ${j} jika tidak ada.`
+        }
+        maxLen(errs, k('nama_sekolah'), b.nama_sekolah, 150, `Nama sekolah ${j}`)
+        maxLen(errs, k('jurusan'), b.jurusan, 100, 'Jurusan')
+        if (!b.bulan_masuk || !b.tahun_masuk) errs[k('tahun_masuk')] = `Bulan & tahun masuk ${j} wajib diisi.`
+        if (!b.bulan_lulus || !b.tahun_lulus) errs[k('tahun_lulus')] = `Bulan & tahun lulus ${j} wajib diisi.`
+        const m = ym(b.bulan_masuk, String(b.tahun_masuk))
+        const l = ym(b.bulan_lulus, String(b.tahun_lulus))
+        if (m !== null && m > nowYm()) errs[k('tahun_masuk')] = `Tanggal masuk ${j} tidak boleh di masa depan.`
+        if (m !== null && l !== null && l <= m) errs[k('tahun_lulus')] = `Tanggal lulus ${j} harus setelah tanggal masuk.`
+        if ((j === 'SD' || j === 'SMP') && !hasIjazah) errs[k('ijazah')] = `Ijazah ${j} wajib diupload.`
       })
+      // Urutan jenjang: masuk jenjang berikutnya tidak boleh sebelum lulus jenjang sebelumnya.
+      const order = ['SD', 'SMP', 'SMA/SMK', 'Perguruan Tinggi']
+      for (let i = 1; i < order.length; i++) {
+        const prev = pendidikan[order[i - 1]]
+        const cur = pendidikan[order[i]]
+        const lulusPrev = ym(prev.bulan_lulus, String(prev.tahun_lulus))
+        const masukCur = ym(cur.bulan_masuk, String(cur.tahun_masuk))
+        const key = `${order[i]}.tahun_masuk`
+        if (!errs[key] && lulusPrev !== null && masukCur !== null && masukCur < lulusPrev) errs[key] = `Masuk ${order[i]} tidak boleh sebelum lulus ${order[i - 1]}.`
+      }
+      const birthYear = form.tanggalLahir ? new Date(form.tanggalLahir).getFullYear() : NaN
+      if (!errs['SD.tahun_masuk'] && pendidikan.SD.tahun_masuk && Number.isFinite(birthYear) && Number(pendidikan.SD.tahun_masuk) - birthYear < 4) {
+        errs['SD.tahun_masuk'] = `Tahun masuk SD (${pendidikan.SD.tahun_masuk}) terlalu dekat dengan tahun lahir Anda (${birthYear}). Periksa kembali.`
+      }
     } else if (step === 3) {
       pengalaman.forEach((p, i) => {
-        if (!p.nama_perusahaan) errs[`pengalaman.${i}.nama_perusahaan`] = `Nama perusahaan ke-${i + 1} wajib diisi.`
-        if (!p.posisi) errs[`pengalaman.${i}.posisi`] = `Posisi ke-${i + 1} wajib diisi.`
-        if (!p.bulan_masuk) errs[`pengalaman.${i}.bulan_masuk`] = `Bulan masuk ke-${i + 1} wajib diisi.`
-        if (!p.tahun_masuk) errs[`pengalaman.${i}.tahun_masuk`] = `Tahun masuk ke-${i + 1} wajib diisi.`
-        if (!p.masih_bekerja && !p.bulan_keluar) errs[`pengalaman.${i}.bulan_keluar`] = `Bulan keluar ke-${i + 1} wajib diisi.`
-        if (!p.masih_bekerja && !p.tahun_keluar) errs[`pengalaman.${i}.tahun_keluar`] = `Tahun keluar ke-${i + 1} wajib diisi.`
+        const k = (f: string) => `pengalaman.${i}.${f}`
+        req(errs, k('nama_perusahaan'), p.nama_perusahaan, 'Nama perusahaan')
+        maxLen(errs, k('nama_perusahaan'), p.nama_perusahaan, 150, 'Nama perusahaan')
+        req(errs, k('posisi'), p.posisi, 'Posisi / Jabatan')
+        maxLen(errs, k('posisi'), p.posisi, 100, 'Posisi / Jabatan')
+        if (!p.bulan_masuk || !p.tahun_masuk) errs[k('tahun_masuk')] = 'Bulan & tahun masuk wajib diisi.'
+        if (!p.masih_bekerja && (!p.bulan_keluar || !p.tahun_keluar)) errs[k('tahun_keluar')] = 'Bulan & tahun keluar wajib diisi (atau centang "Masih bekerja di sini").'
+        const m = ym(p.bulan_masuk, String(p.tahun_masuk))
+        const out = p.masih_bekerja ? null : ym(p.bulan_keluar, String(p.tahun_keluar))
+        if (m !== null && m > nowYm()) errs[k('tahun_masuk')] = 'Tanggal masuk tidak boleh di masa depan.'
+        if (out !== null && out > nowYm()) errs[k('tahun_keluar')] = 'Tanggal keluar tidak boleh di masa depan. Centang "Masih bekerja di sini" jika masih bekerja.'
+        else if (m !== null && out !== null && out < m) errs[k('tahun_keluar')] = 'Tanggal keluar tidak boleh sebelum tanggal masuk.'
+        maxLen(errs, k('deskripsi_pekerjaan'), p.deskripsi_pekerjaan, 1000, 'Deskripsi pekerjaan')
+        maxLen(errs, k('alasan_keluar'), p.alasan_keluar, 1000, 'Alasan keluar')
       })
     } else if (step === 4) {
       if (kemampuanEnabled) {
         req(errs, 'levelJlpt', form.levelJlpt, 'Level JLPT')
+        oneOf(errs, 'levelJlpt', form.levelJlpt, OPT.levelJlpt, 'Level JLPT')
+        oneOf(errs, 'levelJft', form.levelJft, OPT.levelJft, 'Level JFT')
         req(errs, 'lamaBelajarJepang', form.lamaBelajarJepang, 'Lama Belajar Bahasa Jepang')
+        maxLen(errs, 'lamaBelajarJepang', form.lamaBelajarJepang, 50, 'Lama Belajar Bahasa Jepang')
         req(errs, 'levelBahasaJepang', form.levelBahasaJepang, 'Level Bahasa Jepang')
+        oneOf(errs, 'levelBahasaJepang', form.levelBahasaJepang, OPT.levelBahasaJepang, 'Level Bahasa Jepang')
+        maxLen(errs, 'idPrometric', form.idPrometric, 50, 'ID Prometric')
+        maxLen(errs, 'passwordPrometric', form.passwordPrometric, 100, 'Password Prometric')
       }
-      if (keahlian.length === 0) errs.keahlian = 'Pilih minimal 1 keahlian.'
+      if (keahlian.length === 0) errs.keahlianPilihan = 'Pilih minimal 1 keahlian.'
       keahlian.forEach(k => {
-        if (!k.tingkat) errs[`keahlian.${k.skill}.tingkat`] = 'Tingkat kemampuan wajib diisi.'
-        if (!k.lama_pengalaman) errs[`keahlian.${k.skill}.lama`] = 'Lama pengalaman wajib diisi.'
-        if (!k.deskripsi) errs[`keahlian.${k.skill}.deskripsi`] = 'Deskripsi keahlian wajib diisi.'
+        const kk = (f: string) => `keahlian.${k.skill}.${f}`
+        req(errs, kk('tingkat'), k.tingkat, 'Tingkat kemampuan')
+        oneOf(errs, kk('tingkat'), k.tingkat, tingkatKeahlianOptions, 'Tingkat kemampuan')
+        req(errs, kk('lama'), k.lama_pengalaman, '', 'Lama pengalaman wajib diisi (isi 0 jika belum berpengalaman).')
+        range(errs, kk('lama'), k.lama_pengalaman, 0, 50, 'Lama pengalaman', ' tahun')
+        req(errs, kk('deskripsi'), k.deskripsi, 'Deskripsi keahlian')
+        maxLen(errs, kk('deskripsi'), k.deskripsi, 500, 'Deskripsi keahlian')
       })
     } else if (step === 5) {
       req(errs, 'penghasilanKeluarga', form.penghasilanKeluarga, 'Penghasilan Keluarga')
-      ;([['Ayah', ayah], ['Ibu', ibu]] as const).forEach(([label, m]) => {
-        if (!m.nama) errs[`${label}.nama`] = `Nama ${label} wajib diisi.`
-        if (!m.usia) errs[`${label}.usia`] = `Usia ${label} wajib diisi.`
-        if (!m.pekerjaan) errs[`${label}.pekerjaan`] = `Pekerjaan ${label} wajib diisi.`
-        if (!m.penghasilan) errs[`${label}.penghasilan`] = `Penghasilan ${label} wajib diisi.`
+      range(errs, 'penghasilanKeluarga', form.penghasilanKeluarga, 0, 999_999_999_999, 'Penghasilan keluarga')
+      validatePerson(errs, 'Ayah', ayah, true, 'Ayah')
+      validatePerson(errs, 'Ibu', ibu, true, 'Ibu')
+      ;([['Suami', suami], ['Istri', istri], ['Kakak', kakak], ['Adik', adik]] as const).forEach(([label, list]) => {
+        list.forEach((m, i) => validatePerson(errs, `${label}.${i}`, m, false, `${label} #${i + 1}`))
       })
     } else if (step === 6) {
       req(errs, 'pernahKeJepang', form.pernahKeJepang, 'Pernah ke Jepang')
       req(errs, 'keluargaDiJepang', form.keluargaDiJepang, 'Keluarga di Jepang')
       req(errs, 'kenalanDiJepang', form.kenalanDiJepang, 'Kenalan di Jepang')
+      maxLen(errs, 'hubunganKeluargaJepang', form.hubunganKeluargaJepang, 100, 'Hubungan')
+      maxLen(errs, 'statusKerabatJepang', form.statusKerabatJepang, 100, 'Status kerabat')
+      maxLen(errs, 'kontakKeluargaJepang', form.kontakKeluargaJepang, 100, 'Kontak keluarga')
+      maxLen(errs, 'detailKenalan', form.detailKenalan, 1000, 'Detail kenalan')
     } else if (step === 7) {
-      req(errs, 'tujuanKeJepang', form.tujuanKeJepang, 'Tujuan ke Jepang')
-      req(errs, 'alasanKeJepang', form.alasanKeJepang, 'Alasan ke Jepang')
-      req(errs, 'citaCitaSetelahJepang', form.citaCitaSetelahJepang, 'Cita-cita Setelah Jepang')
+      ;([
+        ['tujuanKeJepang', 'Tujuan ke Jepang', true],
+        ['alasanKeJepang', 'Alasan ke Jepang', true],
+        ['citaCitaSetelahJepang', 'Cita-cita setelah dari Jepang', true],
+        ['kelebihanDiri', 'Kelebihan diri', true],
+        ['kekuranganDiri', 'Kekurangan diri', true],
+        ['hobi', 'Hobi', true],
+        ['keahlian', 'Keahlian', true],
+        ['promosiDiri', 'Promosi diri', false],
+        ['catatanTambahan', 'Catatan tambahan', false],
+      ] as const).forEach(([key, label, required]) => {
+        if (required) req(errs, key, form[key], label)
+        japanese(errs, key, form[key], label, JP_EXAMPLE[key])
+      })
       req(errs, 'rencanaPengirimanUang', form.rencanaPengirimanUang, 'Rencana Pengiriman Uang')
-      req(errs, 'kelebihanDiri', form.kelebihanDiri, 'Kelebihan Diri')
-      req(errs, 'kekuranganDiri', form.kekuranganDiri, 'Kekurangan Diri')
-      req(errs, 'hobi', form.hobi, 'Hobi')
-      req(errs, 'keahlian', form.keahlian, 'Keahlian')
+      range(errs, 'rencanaPengirimanUang', form.rencanaPengirimanUang, 0, 999_999_999_999, 'Rencana pengiriman uang')
       req(errs, 'bersediaShift', form.bersediaShift, 'Bersedia Shift')
       req(errs, 'bersediaLembur', form.bersediaLembur, 'Bersedia Lembur')
       req(errs, 'bersediaHariLibur', form.bersediaHariLibur, 'Bersedia Kerja Hari Libur')
-      req(errs, 'lamaTinggalJepang', form.lamaTinggalJepang, 'Lama Tinggal di Jepang')
-      req(errs, 'lamaKerjaPerusahaan', form.lamaKerjaPerusahaan, 'Lama Kerja di Perusahaan')
-      req(errs, 'rencanaPulang', form.rencanaPulang, 'Rencana Pulang')
-      req(errs, 'sumberBiaya', form.sumberBiaya, 'Sumber Biaya')
-      req(errs, 'biayaDisiapkan', form.biayaDisiapkan, 'Biaya Disiapkan')
+      ;(['lamaTinggalJepang', 'lamaKerjaPerusahaan', 'rencanaPulang', 'sumberBiaya', 'biayaDisiapkan'] as const).forEach(key => {
+        const label = { lamaTinggalJepang: 'Lama Tinggal di Jepang', lamaKerjaPerusahaan: 'Lama Kerja di Perusahaan', rencanaPulang: 'Rencana Pulang', sumberBiaya: 'Sumber Biaya', biayaDisiapkan: 'Biaya Disiapkan' }[key]
+        req(errs, key, form[key], label)
+        oneOf(errs, key, form[key], OPT[key], label)
+      })
     } else if (step === 8) {
       dokumenList.forEach(d => {
         if (d.level2 && !kemampuanEnabled) return
         if (d.required && !dokumen[d.jenis] && !localDokumen[d.jenis]) errs[`dokumen.${d.jenis}`] = `${d.label} wajib diupload.`
       })
-      if (kemampuanEnabled && sswCert.length === 0 && sswSaved.length === 0) {
-        errs['dokumen.ssw'] = 'Minimal 1 Sertifikat SSW wajib diupload.'
+      // Sertifikat SSW wajib diupload hanya jika siswa mencentang punya sertifikat SSW di langkah Kemampuan.
+      if (kemampuanEnabled && sswSelected.size > 0 && sswCert.length === 0 && sswSaved.length === 0) {
+        errs['dokumen.ssw'] = `Anda mencentang memiliki sertifikat SSW (${Array.from(sswSelected).join(', ')}). Upload minimal 1 sertifikat SSW.`
       }
     }
     return errs
   }
 
-  const stepKeys: string[][] = [
-    ['cabang', 'nik', 'namaKatakana', 'namaRomaji', 'tempatLahir', 'tanggalLahir', 'umur', 'jenisKelamin', 'statusPernikahan', 'agama', 'tinggiBadan', 'beratBadan', 'golonganDarah', 'tanganDominan', 'ukuranBaju', 'noHp', 'email', 'namaOrtu', 'noHpOrtu', 'alamatLengkap'],
-    ['sudahVaksin', 'kondisiKesehatan', 'catatanKesehatan', 'berkacamata', 'lensaKontak', 'butaWarna', 'jenisButaWarna', 'bertato', 'merokok', 'minumAlkohol', 'riwayatPenyakit'],
-    ['pendidikanTerakhir', 'SD.nama_sekolah', 'SD.bulan_masuk', 'SD.tahun_masuk', 'SD.bulan_lulus', 'SD.tahun_lulus', 'SD.ijazah', 'SMP.nama_sekolah', 'SMP.bulan_masuk', 'SMP.tahun_masuk', 'SMP.bulan_lulus', 'SMP.tahun_lulus', 'SMP.ijazah'],
-    ['pengalaman'],
-    ['levelJlpt', 'lamaBelajarJepang', 'levelBahasaJepang', 'keahlian'],
-    ['penghasilanKeluarga', 'Ayah.nama', 'Ayah.usia', 'Ayah.pekerjaan', 'Ayah.penghasilan', 'Ibu.nama', 'Ibu.usia', 'Ibu.pekerjaan', 'Ibu.penghasilan'],
-    ['pernahKeJepang', 'keluargaDiJepang', 'kenalanDiJepang'],
-    ['tujuanKeJepang', 'alasanKeJepang', 'citaCitaSetelahJepang', 'rencanaPengirimanUang', 'kelebihanDiri', 'kekuranganDiri', 'hobi', 'keahlian', 'promosiDiri', 'catatanTambahan', 'bersediaShift', 'bersediaLembur', 'bersediaHariLibur', 'lamaTinggalJepang', 'lamaKerjaPerusahaan', 'rencanaPulang', 'sumberBiaya', 'biayaDisiapkan'],
-    dokumenList.map(d => `dokumen.${d.jenis}`),
-  ]
-
-  // Arahkan layar ke isian pertama yang bermasalah (bukan sekadar ke atas form),
-  // supaya siswa langsung tahu bagian mana yang harus diperbaiki.
+  // Arahkan layar ke isian pertama yang bermasalah, supaya siswa langsung tahu bagian mana yang harus diperbaiki.
   const scrollToFirstError = () => {
     setTimeout(() => {
-      const el = document.querySelector('#dataForm .ring-red-300') as HTMLElement | null
+      const el = document.querySelector('#dataForm [data-invalid="true"]') as HTMLElement | null
       const target = el || document.getElementById('dataForm')
       target?.scrollIntoView({ behavior: 'smooth', block: el ? 'center' : 'start' })
-      el?.querySelector<HTMLElement>('input,select,textarea')?.focus({ preventScroll: true })
-    }, 80)
+      el?.querySelector<HTMLElement>('input:not([type=file]),select,textarea')?.focus({ preventScroll: true })
+    }, 150)
   }
 
-  const handleNext = (target: number) => {
+  const markAttempted = (list: number[]) =>
+    setAttempted(prev => {
+      if (list.every(s => prev.has(s))) return prev
+      const next = new Set(prev)
+      list.forEach(s => next.add(s))
+      return next
+    })
+
+  const anyUploading = Object.values(uploadState).some(s => s.uploading)
+
+  // Lanjut / pindah langkah: periksa isian langkah ini, simpan otomatis, lalu pindah.
+  // Tidak ada popup — kesalahan langsung ditandai merah di isiannya.
+  const goToStep = async (target: number) => {
+    if (sending) return
+    if (target <= activeStep) {
+      setActiveStep(target)
+      return
+    }
     const errs = validateStep(activeStep)
-    if (Object.keys(errs).length > 0) {
-      setErrors(errs)
-      const first = errs[Object.keys(errs)[0]]
-      Swal.fire({
-        icon: 'warning',
-        title: 'Data belum lengkap',
-        text: `${Object.keys(errs).length} isian wajib belum terisi. Lengkapi terlebih dahulu: ${first}`,
-        confirmButtonColor: '#0E6187',
-      })
+    const n = Object.keys(errs).length
+    if (n > 0) {
+      markAttempted([activeStep])
+      setSaveStatus({ type: 'error', message: `Masih ada ${n} isian yang perlu diperbaiki (ditandai merah) sebelum lanjut.` })
       scrollToFirstError()
       return
     }
-    if (!requireSaved('lanjut')) return
-    setErrors({})
+    if (anyUploading) {
+      setSaveStatus({ type: 'warning', message: 'Tunggu sebentar, berkas masih diunggah.' })
+      return
+    }
+    if (!isSavedNow()) {
+      const ok = await kirim(false)
+      if (!ok) return
+    }
     setActiveStep(Math.min(steps.length - 1, target))
   }
 
-  // Wajib menekan Simpan lebih dulu (data & berkas terbaru) sebelum Lanjut / Kirim.
-  const requireSaved = (aksi: 'lanjut' | 'kirim'): boolean => {
-    if (isSavedNow()) return true
-    Swal.fire({
-      icon: 'info',
-      title: aksi === 'kirim' ? 'Simpan dulu sebelum mengirim' : 'Simpan dulu sebelum lanjut',
-      text: aksi === 'kirim'
-        ? 'Ada isian yang belum disimpan. Klik tombol Simpan terlebih dahulu, lalu klik Kirim Formulir.'
-        : 'Data langkah ini belum disimpan. Klik tombol Simpan terlebih dahulu, baru Anda bisa lanjut ke langkah berikutnya.',
-      confirmButtonColor: '#0E6187',
-    })
-    return false
-  }
-
-  const handleKirim = () => {
-    const errs: Record<string, string> = {}
-    for (let s = 0; s < steps.length; s++) Object.assign(errs, validateStep(s))
-    if (Object.keys(errs).length > 0) {
-      setErrors(errs)
-      Swal.fire({
-        icon: 'warning',
-        title: 'Data belum lengkap',
-        text: `${Object.keys(errs).length} isian wajib belum terisi. Lengkapi seluruh langkah terlebih dahulu.`,
-        confirmButtonColor: '#0E6187',
+  const handleKirim = async () => {
+    if (sending) return
+    const failing: number[] = []
+    let total = 0
+    for (let s = 0; s < steps.length; s++) {
+      const n = Object.keys(validateStep(s)).length
+      if (n > 0) { failing.push(s); total += n }
+    }
+    if (failing.length > 0) {
+      markAttempted(failing)
+      setActiveStep(failing[0])
+      setSaveStatus({
+        type: 'error',
+        message: `Formulir belum bisa dikirim: ${total} isian perlu diperbaiki di langkah ${failing.map(s => `${s + 1} (${steps[s].label})`).join(', ')}. Isian yang salah ditandai merah.`,
       })
       scrollToFirstError()
       return
     }
-    if (!requireSaved('kirim')) return
-    kirim(true)
+    if (anyUploading) {
+      setSaveStatus({ type: 'warning', message: 'Tunggu sebentar, berkas masih diunggah.' })
+      return
+    }
+    await kirim(true)
   }
 
-  const goToStep = (i: number) => {
-    if (i > activeStep) {
-      const errs = validateStep(activeStep)
-      if (Object.keys(errs).length > 0) {
-        setErrors(errs)
-        Swal.fire({
-          icon: 'warning',
-          title: 'Data belum lengkap',
-          text: 'Lengkapi isian wajib terlebih dahulu sebelum beralih ke langkah berikutnya.',
-          confirmButtonColor: '#0E6187',
-        })
-        return
+  // ---------- Unggah berkas ----------
+  // Siswa: berkas LANGSUNG diunggah saat dipilih, jadi tidak hilang bila simpan data gagal.
+  // Admin: diunggah saat Simpan (butuh ID kandidat di Sistem Penempatan).
+  const uploadOne = async (jenis: string, file: File): Promise<boolean> => {
+    setUploadState(p => ({ ...p, [jenis]: { uploading: true } }))
+    try {
+      const fd = new FormData()
+      fd.append('file', file)
+      const up = await api.post(`/siswa/data-diri/dokumen?jenis_dokumen=${encodeURIComponent(jenis)}`, fd)
+      if (up.data?.success) {
+        uploadedFilesRef.current.add(file)
+        const d = up.data?.data
+        if (d?.url) setLocalDokumen(prev => ({ ...prev, [jenis]: { url: d.url, nama_file: d.nama_file || file.name } }))
+        setUploadState(p => { const n = { ...p }; delete n[jenis]; return n })
+        return true
       }
-      if (!requireSaved('lanjut')) return
+      setUploadState(p => ({ ...p, [jenis]: { error: up.data?.message || 'Upload gagal. Silakan pilih file lagi.' } }))
+    } catch (e: any) {
+      const data = e?.response?.data
+      const msg = data?.errors?.file?.[0] || data?.message
+        || (e?.response?.status === 413 ? 'Ukuran file terlalu besar untuk server. Perkecil file lalu upload ulang.' : null)
+        || (e?.response ? 'Upload gagal. Silakan pilih file lagi.' : 'Gagal terhubung ke server. Periksa koneksi internet lalu pilih file lagi.')
+      setUploadState(p => ({ ...p, [jenis]: { error: String(msg) } }))
     }
-    setErrors({})
-    setActiveStep(i)
+    return false
+  }
+
+  // Setelah berkas tersimpan di server, berkas lokal dilepas (tampilan beralih ke berkas tersimpan).
+  const clearPickedFile = (f: File) => {
+    const dropFrom = <T extends Record<string, File | null>>(p: T): T => {
+      const k = Object.keys(p).find(x => p[x] === f)
+      return k !== undefined ? { ...p, [k]: null } : p
+    }
+    setDokumen(dropFrom)
+    setPendidikanIjazah(dropFrom)
+    setPengalamanPaklaring(p => dropFrom(p as unknown as Record<string, File | null>) as unknown as Record<number, File | null>)
+    setKeahlian(p => (p.some(k => k.sertifikat === f) ? p.map(k => (k.sertifikat === f ? { ...k, sertifikat: null } : k)) : p))
+    setSswCert(p => (p.includes(f) ? p.filter(x => x !== f) : p))
+  }
+
+  const pickFile = (jenis: string, f: File | null, put: (f: File | null) => void) => {
+    put(f)
+    setUploadState(p => { if (!p[jenis]) return p; const n = { ...p }; delete n[jenis]; return n })
+    if (!f || adminKandidatId) return
+    uploadOne(jenis, f).then(ok => { if (ok) clearPickedFile(f) })
+  }
+
+  const sswJenisRef = useRef(new WeakMap<File, string>())
+  const addSswFile = (f: File) => {
+    const used = [
+      ...Object.keys(localDokumen),
+      ...sswCert.map(x => sswJenisRef.current.get(x) || ''),
+    ].map(k => Number(k.match(/^ssw_(\d+)$/)?.[1] || 0))
+    const jenis = `ssw_${Math.max(0, ...used) + 1}`
+    sswJenisRef.current.set(f, jenis)
+    clearStepErrors(8)
+    pickFile(jenis, f, nf => { if (nf) setSswCert(p => [...p, nf]) })
   }
 
   useEffect(() => {
@@ -993,7 +1432,7 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
             syncStatus()
           }
         })
-        .catch(() => {})
+        .catch(() => setLoadError(true))
         .finally(() => setLoading(false))
     } else {
       api.get('/siswa-dashboard')
@@ -1006,14 +1445,14 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
           setLearningLevel(currentLearningLevel(res.data?.jadwal_levels || {}))
           if (mj?.penempatan_kandidat_id) setKandidatId(mj.penempatan_kandidat_id)
           if (mj?.status_formulir) setStatusFormulir(mj.status_formulir)
+          // Data siswa diambil dari salinan formulirnya sendiri di SIM (tidak lagi mencari
+          // ke daftar kandidat Sistem Penempatan, yang kini khusus staf).
           if (!hydratedRef.current && mj?.data && Object.keys(mj.data).length > 0) {
             hydratedRef.current = true
             hydrateFromV2(mj.data)
-          } else {
-            syncStatus()
           }
         })
-        .catch(() => {})
+        .catch(() => setLoadError(true))
         .finally(() => setLoading(false))
     }
 
@@ -1192,7 +1631,9 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
           nama: k.nama || '',
           usia: k.usia ?? '',
           pekerjaan: k.pekerjaan || '',
-          penghasilan: k.penghasilan || '',
+          // Tersimpan sebagai "Rp 5000000 / bulan" -> ambil angkanya saja agar tidak
+          // menjadi "Rp Rp ... / bulan / bulan" saat disimpan ulang.
+          penghasilan: k.penghasilan ? onlyDigits(String(k.penghasilan)) : '',
         })
         setAyah(by('Ayah')[0] ? toK(by('Ayah')[0]) : emptyKeluarga('Ayah'))
         setIbu(by('Ibu')[0] ? toK(by('Ibu')[0]) : emptyKeluarga('Ibu'))
@@ -1236,16 +1677,6 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
     }
   }
 
-  useEffect(() => {
-    const interval = setInterval(syncStatus, 10000)
-    const onFocus = () => syncStatus()
-    window.addEventListener('focus', onFocus)
-    return () => {
-      clearInterval(interval)
-      window.removeEventListener('focus', onFocus)
-    }
-  }, [])
-
   const toggleSsw = (f: string) => {
     setSswSelected(prev => {
       const next = new Set(prev)
@@ -1259,9 +1690,10 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
     const exists = keahlian.some(k => k.skill === skill)
     if (exists) {
       setKeahlian(prev => prev.filter(k => k.skill !== skill))
+      setKeahlianLimitMsg(false)
     } else {
       if (keahlian.length >= 3) {
-        Swal.fire({ icon: 'warning', title: 'Maksimal 3 keahlian', text: 'Anda hanya dapat memilih maksimal 3 keahlian.', confirmButtonColor: '#0E6187' })
+        setKeahlianLimitMsg(true)
         return
       }
       setKeahlian(prev => [...prev, { skill, tingkat: '', lama_pengalaman: '', deskripsi: '', sertifikat: null }])
@@ -1309,7 +1741,7 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
         tahun_masuk: v.tahun_masuk ? Number(v.tahun_masuk) : null,
         bulan_lulus: v.bulan_lulus || null,
         tahun_lulus: v.tahun_lulus ? Number(v.tahun_lulus) : null,
-        ijazah_file: pendidikanIjazah[jenjang]?.name || null,
+        ijazah_file: pendidikanIjazah[jenjang]?.name || localDokumen[ijazahJenis[jenjang]]?.nama_file || null,
       }))
 
     const pengalamanArr = pengalaman.map(p => ({
@@ -1407,12 +1839,12 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
       biaya_disiapkan: form.biayaDisiapkan || null,
       status_formulir: final ? 'submitted' : 'draft',
       status_progres: 'Pending',
-      keahlian_dimiliki: keahlian.map(k => ({
+      keahlian_dimiliki: keahlian.map((k, i) => ({
         keahlian: k.skill,
         tingkat: k.tingkat || null,
         lama_pengalaman: k.lama_pengalaman ? Number(k.lama_pengalaman) : null,
         deskripsi: k.deskripsi || null,
-        sertifikat_file: k.sertifikat?.name || null,
+        sertifikat_file: k.sertifikat?.name || localDokumen[`keahlian_sertifikat_${i + 1}`]?.nama_file || null,
       })),
       pendidikan: pendidikanArr,
       pengalaman: pengalamanArr,
@@ -1422,15 +1854,19 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
 
   // Tanda isi form saat ini (data + nama/ukuran berkas terpilih), tanpa status_formulir.
   const getSig = () => {
-    const fsig = (f?: File | null) => (f ? `${f.name}:${f.size}:${f.lastModified}` : '')
+    // Berkas yang sudah tersimpan di server tidak dihitung sebagai perubahan.
+    const fsig = (f?: File | null) => (f && !uploadedFilesRef.current.has(f) ? `${f.name}:${f.size}:${f.lastModified}` : '')
     const fmap = (r: Record<string, File | null | undefined>) =>
-      Object.keys(r).sort().map(k => `${k}=${fsig(r[k])}`)
+      Object.keys(r).sort().filter(k => fsig(r[k])).map(k => `${k}=${fsig(r[k])}`)
     return JSON.stringify({
       p: { ...buildPayload(false), status_formulir: undefined },
-      f: [...fmap(dokumen), ...fmap(pendidikanIjazah), ...fmap(pengalamanPaklaring as Record<string, File | null>), ...sswCert.map(fsig)],
+      f: [...fmap(dokumen), ...fmap(pendidikanIjazah), ...fmap(pengalamanPaklaring as Record<string, File | null>), ...sswCert.map(fsig).filter(Boolean), ...keahlian.map(k => fsig(k.sertifikat)).filter(Boolean)],
     })
   }
   const isSavedNow = () => savedSigRef.current !== null && savedSigRef.current === getSig()
+  // Tanda isi form saat pertama dibuka (untuk siswa yang belum pernah menyimpan).
+  const initialSigRef = useRef<string | null>(null)
+  const isDirty = () => getSig() !== (savedSigRef.current ?? initialSigRef.current)
 
   // Saat pindah langkah: pill langkah aktif terlihat di tengah, dan layar kembali ke awal form.
   const stepMountedRef = useRef(false)
@@ -1443,32 +1879,106 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
   useEffect(() => {
     if (loading || !baselinePendingRef.current) return
     baselinePendingRef.current = false
+    const sig = getSig()
+    if (initialSigRef.current === null) initialSigRef.current = sig
     // Hanya data yang berasal dari server yang dianggap sudah tersimpan.
-    if (hydratedRef.current) savedSigRef.current = getSig()
+    if (hydratedRef.current) savedSigRef.current = sig
   })
 
+  // ---------- Cadangan isian (anti data hilang) ----------
+  // Isian yang belum tersimpan dicadangkan di sessionStorage (tab ini saja, tanpa berkas &
+  // password), sehingga tidak hilang bila halaman ter-refresh, koneksi putus, atau sesi
+  // login habis lalu siswa login ulang.
+  const draftKeyOf = () => (adminKandidatId
+    ? `mjf-draft:admin:${adminKandidatId}`
+    : `mjf-draft:siswa:${(studentIdentity.current.email || 'me').toLowerCase()}`)
+  const clearDraft = () => { try { sessionStorage.removeItem(draftKeyOf()) } catch { /* abaikan */ } }
+  const restoreDoneRef = useRef(false)
+  const dirtyRef = useRef(false)
+
+  useEffect(() => {
+    if (loading || loadError || !restoreDoneRef.current) return
+    const t = setTimeout(() => {
+      dirtyRef.current = isDirty()
+      try {
+        if (!dirtyRef.current) { sessionStorage.removeItem(draftKeyOf()); return }
+        const { passwordPrometric: _pw, ...formTanpaPassword } = form
+        sessionStorage.setItem(draftKeyOf(), JSON.stringify({
+          v: 1,
+          at: Date.now(),
+          form: formTanpaPassword,
+          pendidikan, pengalaman, ayah, ibu, suami, istri, kakak, adik,
+          keahlian: keahlian.map(k => ({ ...k, sertifikat: null })),
+          ssw: Array.from(sswSelected),
+          step: activeStep,
+        }))
+      } catch { /* penyimpanan penuh / diblokir: abaikan */ }
+    }, 500)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, form, pendidikan, pengalaman, ayah, ibu, suami, istri, kakak, adik, keahlian, sswSelected, activeStep, dokumen, pendidikanIjazah, pengalamanPaklaring, sswCert, localDokumen])
+
+  useEffect(() => {
+    if (loading || restoreDoneRef.current) return
+    restoreDoneRef.current = true
+    if (loadError) return
+    try {
+      const raw = sessionStorage.getItem(draftKeyOf())
+      if (!raw) return
+      const d = JSON.parse(raw)
+      if (!d || d.v !== 1 || Date.now() - Number(d.at || 0) > 7 * 24 * 3600 * 1000) return
+      if (d.form) setForm(f => ({ ...f, ...d.form, passwordPrometric: f.passwordPrometric }))
+      if (d.pendidikan) setPendidikan(d.pendidikan)
+      if (Array.isArray(d.pengalaman)) setPengalaman(d.pengalaman)
+      if (d.ayah) setAyah(d.ayah)
+      if (d.ibu) setIbu(d.ibu)
+      if (Array.isArray(d.suami)) setSuami(d.suami)
+      if (Array.isArray(d.istri)) setIstri(d.istri)
+      if (Array.isArray(d.kakak)) setKakak(d.kakak)
+      if (Array.isArray(d.adik)) setAdik(d.adik)
+      if (Array.isArray(d.keahlian)) setKeahlian(d.keahlian)
+      if (Array.isArray(d.ssw)) setSswSelected(new Set(d.ssw))
+      if (typeof d.step === 'number') setActiveStep(Math.min(steps.length - 1, Math.max(0, d.step)))
+      setDraftRestored(true)
+    } catch { /* cadangan rusak: abaikan */ }
+  })
+
+  // Peringatkan bila menutup / me-refresh halaman saat ada isian yang belum tersimpan.
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (!dirtyRef.current) return
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [])
+
   const kirim = async (final = false): Promise<boolean> => {
-    if (!form.namaRomaji || !form.email) {
-      Swal.fire({ icon: 'warning', title: 'Data belum lengkap', text: 'Nama Lengkap dan Email wajib diisi.', confirmButtonColor: '#0E6187' })
-      setActiveStep(0)
+    if (loadError) {
+      setSaveStatus({ type: 'error', message: 'Data lama Anda gagal dimuat, jadi penyimpanan ditahan agar data lama tidak tertimpa. Muat ulang halaman lalu coba lagi.' })
       return false
     }
-    const sigAtSave = getSig()
+    if (!form.namaRomaji.trim() || !form.email.trim()) {
+      markAttempted([0])
+      setActiveStep(0)
+      setSaveStatus({ type: 'error', message: 'Isi Nama Lengkap dan Email Kontak di langkah 1 terlebih dahulu agar data bisa disimpan.' })
+      scrollToFirstError()
+      return false
+    }
     setSending(true)
+    setSaveStatus(null)
     try {
       const payload = { ...buildPayload(final), penempatan_kandidat_id: kandidatId ?? undefined }
+      lastPayloadRef.current = payload
       const res = adminKandidatId
         ? await api.post(`/kandidat/${adminKandidatId}/matching-job`, payload)
         : await api.post('/siswa/data-diri', payload)
       if (!res.data?.success) {
-        Swal.fire({
-          icon: 'error',
-          title: 'Gagal menyimpan',
-          text: res.data?.message || 'Terjadi kesalahan pada Sistem Penempatan.',
-          confirmButtonColor: '#0E6187',
-        })
+        setSaveStatus({ type: 'error', message: `Gagal menyimpan: ${res.data?.message || 'terjadi kesalahan pada Sistem Penempatan.'} Isian Anda tidak hilang, silakan coba lagi.` })
         return false
       }
+      hydratedRef.current = true
 
       const savedId: number | undefined = kandidatId ?? res.data?.data?.id
       if (savedId) setKandidatId(savedId)
@@ -1480,11 +1990,11 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
         const f = dokumen[d.jenis]
         if (f) uploads.push({ jenis: d.jenis, file: f })
       })
-      if (kemampuanEnabled) sswCert.forEach((f, i) => uploads.push({ jenis: `ssw_${sswSaved.length + i + 1}`, file: f }))
+      if (kemampuanEnabled) sswCert.forEach((f, i) => uploads.push({ jenis: sswJenisRef.current.get(f) || `ssw_${sswSaved.length + i + 1}`, file: f }))
 
       ;(['SD', 'SMP', 'SMA/SMK', 'Perguruan Tinggi'] as const).forEach(lv => {
         const f = pendidikanIjazah[lv]
-        if (f) uploads.push({ jenis: lv === 'SMA/SMK' ? 'ijazah_sma' : lv === 'Perguruan Tinggi' ? 'ijazah_pt' : `ijazah_${lv.toLowerCase()}`, file: f })
+        if (f) uploads.push({ jenis: ijazahJenis[lv], file: f })
       })
 
       Object.entries(pengalamanPaklaring).forEach(([idx, f]) => {
@@ -1495,93 +2005,98 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
         if (k.sertifikat) uploads.push({ jenis: `keahlian_sertifikat_${i + 1}`, file: k.sertifikat })
       })
 
-      let uploaded = 0
-      const errors: string[] = []
-      // Jalur siswa: berkas disimpan lokal lebih dulu (tidak butuh ID Sistem Penempatan),
-      // sehingga ijazah dkk tidak hilang saat formulir disimpan/dibuka kembali.
-      // Jalur admin tetap lewat Sistem Penempatan.
-      const pending = uploads.filter(u => !uploadedFilesRef.current.has(u.file))
+      // Berkas yang belum berhasil terunggah (mis. gagal saat dipilih) dicoba lagi di sini.
+      // Kegagalan ditampilkan di baris berkasnya masing-masing.
+      let failed = 0
+      const pending = uploads.filter(u => !uploadedFilesRef.current.has(u.file) && !uploadState[u.jenis]?.uploading)
       if (pending.length > 0 && (adminKandidatId ? !!savedId : true)) {
         for (const u of pending) {
+          if (!adminKandidatId) {
+            const ok = await uploadOne(u.jenis, u.file)
+            if (ok) clearPickedFile(u.file)
+            else failed++
+            continue
+          }
           try {
             const fd = new FormData()
             fd.append('file', u.file)
-            if (adminKandidatId) {
-              const up = await api.post(`/penempatan/kandidat/${savedId}/upload-dokumen?jenis_dokumen=${u.jenis}`, fd)
-              if (up.data?.success) { uploaded++; uploadedFilesRef.current.add(u.file) }
-              else errors.push(`${u.jenis}: ${up.data?.message || 'gagal'}`)
+            const up = await api.post(`/penempatan/kandidat/${savedId}/upload-dokumen?jenis_dokumen=${encodeURIComponent(u.jenis)}`, fd)
+            if (up.data?.success) {
+              uploadedFilesRef.current.add(u.file)
+              setUploadState(p => { const n = { ...p }; delete n[u.jenis]; return n })
             } else {
-              const up = await api.post(`/siswa/data-diri/dokumen?jenis_dokumen=${encodeURIComponent(u.jenis)}`, fd)
-              if (up.data?.success) {
-                uploaded++
-                uploadedFilesRef.current.add(u.file)
-                const d = up.data?.data
-                if (d?.url) setLocalDokumen(prev => ({ ...prev, [u.jenis]: { url: d.url, nama_file: d.nama_file || u.file.name } }))
-              } else {
-                errors.push(`${u.jenis}: ${up.data?.message || 'gagal'}`)
-              }
+              failed++
+              setUploadState(p => ({ ...p, [u.jenis]: { error: up.data?.message || 'Upload gagal.' } }))
             }
           } catch (e: any) {
-            errors.push(`${u.jenis}: ${e?.response?.data?.message || 'gagal terhubung'}`)
+            failed++
+            const data = e?.response?.data
+            setUploadState(p => ({ ...p, [u.jenis]: { error: data?.errors?.file?.[0] || data?.message || 'Gagal terhubung ke server.' } }))
           }
         }
       }
-      // Dianggap "sudah tersimpan" hanya bila data dan semua berkas berhasil tersimpan;
-      // jika ada berkas gagal, siswa harus menekan Simpan lagi sebelum Lanjut/Kirim.
-      if (errors.length === 0) savedSigRef.current = sigAtSave
 
-      const dokumenMsg = pending.length === 0
-        ? ''
-        : errors.length === 0
-          ? ` ${pending.length} dokumen berhasil diupload.`
-          : ` ${uploaded}/${pending.length} dokumen diupload (${errors.join('; ')}).`
+      // "Sudah tersimpan" = isi form saat tombol ditekan (berkas yang sudah terunggah tidak dihitung).
+      if (failed === 0) {
+        savedSigRef.current = getSig()
+        dirtyRef.current = false
+        clearDraft()
+        setServerErrors({})
+      }
+
       const partial = !!res.data?.partial
-      const hasDocError = errors.length > 0
-
+      const jam = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+      if (failed > 0) {
+        setSaveStatus({ type: 'warning', message: `Data tersimpan, tetapi ${failed} berkas gagal diunggah (ditandai merah). Pilih ulang berkasnya, lalu klik Simpan.` })
+        return false
+      }
       if (final) {
-        Swal.fire({
-          icon: partial || hasDocError ? 'warning' : 'success',
-          title: partial ? 'Formulir Tersimpan' : hasDocError ? 'Formulir Terkirim, Berkas Belum Lengkap' : 'Formulir Berhasil Terkirim',
-          text: partial
-            ? 'Data Anda sudah tersimpan, tetapi belum terkirim ke Sistem Penempatan. Silakan klik Kirim Formulir lagi beberapa saat lagi.' + dokumenMsg
-            : hasDocError
-              ? 'Data Anda sudah terkirim, tetapi ada berkas yang gagal diunggah. Perbaiki lalu klik Simpan.' + dokumenMsg
-              : 'Terima kasih sudah mengisi formulir. Data Anda sudah berhasil terkirim dan akan segera kami proses.' + dokumenMsg,
-          confirmButtonColor: '#0E6187',
-        })
+        if (partial) {
+          setSaveStatus({ type: 'warning', message: 'Data sudah tersimpan, tetapi belum terkirim ke Sistem Penempatan. Klik Kirim Formulir lagi beberapa saat lagi.' })
+        } else {
+          setSaveStatus({ type: 'success', message: `Formulir berhasil terkirim (${jam}).` })
+          Swal.fire({
+            icon: 'success',
+            title: 'Formulir Berhasil Terkirim',
+            text: 'Terima kasih sudah mengisi formulir. Data Anda sudah berhasil terkirim dan akan segera kami proses.',
+            confirmButtonColor: '#0E6187',
+          })
+        }
       } else {
-        Swal.fire({
-          icon: hasDocError ? 'warning' : 'success',
-          title: hasDocError ? 'Tersimpan, Berkas Belum Lengkap' : 'Berhasil Disimpan',
-          text: hasDocError
-            ? 'Data tersimpan, tetapi ada berkas yang gagal diunggah. Coba klik Simpan lagi.' + dokumenMsg
-            : (partial
-              ? 'Data tersimpan di SIM Mendunia. Anda dapat melanjutkan ke langkah berikutnya.'
-              : 'Data langkah ini sudah tersimpan. Silakan klik Lanjut untuk ke langkah berikutnya.') + dokumenMsg,
-          confirmButtonColor: '#0E6187',
-        })
+        setSaveStatus({ type: 'success', message: partial ? `Tersimpan di SIM Mendunia pukul ${jam}.` : `Tersimpan pukul ${jam}.` })
       }
       return true
     } catch (err: any) {
       const data = err?.response?.data
-      const fieldErrors: Record<string, string[]> | undefined =
+      const fieldErrors: Record<string, string[] | string> | undefined =
         err?.response?.status === 422 && data?.errors && typeof data.errors === 'object' ? data.errors : undefined
-      const items = fieldErrors ? Object.values(fieldErrors).flat().filter(Boolean) : []
 
-      if (items.length > 0) {
-        const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string))
-        Swal.fire({
-          icon: 'warning',
-          title: 'Ada isian yang belum sesuai',
-          html: `<ul style="text-align:left;padding-left:1.2rem;list-style:disc">${items.map((m) => `<li>${esc(String(m))}</li>`).join('')}</ul>`,
-          confirmButtonColor: '#0E6187',
+      if (fieldErrors && Object.keys(fieldErrors).length > 0) {
+        // Error dari server ditampilkan langsung di isiannya masing-masing (bukan popup).
+        const mapped: Record<string, string> = {}
+        const lainnya: string[] = []
+        Object.entries(fieldErrors).forEach(([k, msgs]) => {
+          const msg = String((Array.isArray(msgs) ? msgs[0] : msgs) || 'Isian tidak valid.')
+          const fk = mapServerKey(k)
+          if (stepOfKey(fk) >= 0) mapped[fk] = msg
+          else lainnya.push(msg)
+        })
+        setServerErrors(prev => ({ ...prev, ...mapped }))
+        const errSteps = [...new Set(Object.keys(mapped).map(stepOfKey))].sort((a, b) => a - b)
+        if (errSteps.length > 0) {
+          markAttempted(errSteps)
+          if (!errSteps.includes(activeStep)) setActiveStep(errSteps[0])
+          scrollToFirstError()
+        }
+        const jumlah = Object.keys(mapped).length + lainnya.length
+        setSaveStatus({
+          type: 'error',
+          message: `Belum tersimpan: ${jumlah} isian tidak sesuai${errSteps.length ? ` di langkah ${errSteps.map(s => s + 1).join(', ')}` : ''} (ditandai merah).${lainnya.length ? ' ' + lainnya.join(' ') : ''} Isian Anda tidak hilang.`,
         })
       } else {
-        Swal.fire({
-          icon: 'error',
-          title: err?.response ? 'Gagal menyimpan' : 'Gagal terhubung',
-          text: data?.message || 'Tidak dapat menghubungi server. Periksa koneksi Anda lalu coba lagi.',
-          confirmButtonColor: '#0E6187',
+        setSaveStatus({
+          type: 'error',
+          message: `${err?.response ? 'Gagal menyimpan' : 'Gagal terhubung ke server'}: ${data?.message || 'periksa koneksi internet Anda lalu klik Simpan lagi.'} Isian Anda tidak hilang.`,
         })
       }
       return false
@@ -1610,6 +2125,12 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
   }
 
   const progressPct = Math.round(((activeStep + 1) / steps.length) * 100)
+  // Error langkah aktif dihitung langsung dari isian (+ error dari server).
+  const errors: Record<string, string> = { ...validateStep(activeStep), ...serverErrors }
+  const showAllErrors = attempted.has(activeStep)
+  const visibleErrorCount = showAllErrors ? Object.keys(errors).length : 0
+  const stepHasError = (i: number) =>
+    attempted.has(i) && (Object.keys(validateStep(i)).length > 0 || Object.keys(serverErrors).some(k => stepOfKey(k) === i))
 
   return (
     <div className={`min-h-screen bg-[#f0f2f5] ${adminKandidatId ? 'pb-8' : 'pb-24 lg:pb-8'}`}>
@@ -1738,22 +2259,25 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
             {steps.map((s, i) => {
               const active = activeStep === i
               const done = i < activeStep
+              const bad = stepHasError(i)
               return (
                 <button
                   key={s.label}
                   id={`step-pill-${i}`}
                   onClick={() => goToStep(i)}
                   aria-current={active ? 'step' : undefined}
+                  title={bad ? 'Ada isian yang perlu diperbaiki' : undefined}
                   className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl px-4 py-2.5 text-[13px] font-medium transition sm:text-xs ${
                     active ? 'bg-[#0E6187] text-white shadow-sm'
-                      : done ? 'bg-white text-[#0E6187] shadow-sm hover:bg-[#0E6187]/5'
-                        : 'bg-white/70 text-slate-500 hover:bg-white'
+                      : bad ? 'bg-white text-red-600 shadow-sm ring-2 ring-red-300 hover:bg-red-50'
+                        : done ? 'bg-white text-[#0E6187] shadow-sm hover:bg-[#0E6187]/5'
+                          : 'bg-white/70 text-slate-500 hover:bg-white'
                   }`}
                 >
                   <span className={`flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold ${
-                    active ? 'bg-white/20' : done ? 'bg-[#0E6187]/10' : 'bg-slate-100'
+                    active ? (bad ? 'bg-red-500 text-white' : 'bg-white/20') : bad ? 'bg-red-100 text-red-600' : done ? 'bg-[#0E6187]/10' : 'bg-slate-100'
                   }`}>
-                    {done ? '✓' : i + 1}
+                    {bad ? '!' : done ? '✓' : i + 1}
                   </span>
                   {s.label}
                 </button>
@@ -1763,6 +2287,7 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
         </div>
 
         {/* ============ Form Card ============ */}
+        <ShowAllErrorsCtx.Provider value={showAllErrors}>
         <div id="dataForm" className="scroll-mt-4 rounded-xl bg-white p-4 shadow-sm sm:p-6">
         {/* Penunjuk langkah: di mana posisi Anda & apa yang harus diisi */}
         <div className="mb-5 flex items-start gap-3 rounded-xl bg-[#0E6187]/5 p-3.5">
@@ -1776,10 +2301,32 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
             <p className="text-base font-bold leading-tight text-slate-800">{steps[activeStep].label}</p>
             <p className="mt-0.5 text-[13px] text-slate-600 sm:text-xs">{steps[activeStep].desc}</p>
             <p className="mt-1.5 text-xs text-slate-500">
-              Tanda <span className="font-bold text-red-500">*</span> berarti wajib diisi. Klik <b>Simpan</b> sebelum lanjut.
+              Tanda <span className="font-bold text-red-500">*</span> berarti wajib diisi. Isian yang salah langsung ditandai merah. Data otomatis disimpan saat Anda klik <b>Lanjut</b>.
             </p>
           </div>
         </div>
+        {loadError && (
+          <div className="mb-4 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-[13px] text-red-700 sm:text-xs">
+            <AlertCircle size={16} className="mt-px shrink-0" />
+            <span>Data Anda gagal dimuat dari server. Agar data lama tidak tertimpa, penyimpanan ditahan. <button type="button" className="font-semibold underline" onClick={() => window.location.reload()}>Muat ulang halaman</button></span>
+          </div>
+        )}
+        {draftRestored && (
+          <div className="mb-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-[13px] text-amber-800 sm:text-xs">
+            <ShieldCheck size={16} className="mt-px shrink-0" />
+            <span className="flex-1">
+              Isian Anda yang belum sempat tersimpan telah <b>dipulihkan</b>. Klik <b>Simpan</b> atau <b>Lanjut</b> untuk menyimpannya.
+              {' '}<b>Berkas</b> yang belum terunggah perlu dipilih ulang.
+            </span>
+            <button type="button" aria-label="Tutup" onClick={() => setDraftRestored(false)} className="shrink-0 text-amber-700 hover:text-amber-900"><X size={14} /></button>
+          </div>
+        )}
+        {visibleErrorCount > 0 && (
+          <div className="mb-4 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-[13px] text-red-700 sm:text-xs" role="alert">
+            <AlertCircle size={16} className="mt-px shrink-0" />
+            <span>Ada <b>{visibleErrorCount}</b> isian di langkah ini yang perlu diperbaiki. Lihat keterangan merah di bawah setiap isian.</span>
+          </div>
+        )}
         {activeStep === 0 && (
           <div className="space-y-6">
             <div>
@@ -1809,44 +2356,38 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
                 </Field>
                 <Field label="NIK" required error={errors.nik}><input className={inputCls} inputMode="numeric" autoComplete="off" placeholder="16 digit NIK (sesuai KTP)" maxLength={16} value={form.nik} onChange={set('nik')} /></Field>
                 {!adminKandidatId && learningLevel < 2 ? null : (
-                  <Field label="Nama (Katakana)" required error={errors.namaKatakana}><input className={inputCls} placeholder="カタカナ" value={form.namaKatakana} onChange={set('namaKatakana')} /></Field>
+                  <Field label="Nama (Katakana)" required error={errors.namaKatakana}><input className={inputCls} maxLength={100} placeholder="カタカナ" value={form.namaKatakana} onChange={set('namaKatakana')} /></Field>
                 )}
-                <Field label="Nama Lengkap" required error={errors.namaRomaji}><input className={inputCls} placeholder="Nama lengkap sesuai KTP" value={form.namaRomaji} onChange={set('namaRomaji')} /></Field>
-                <Field label="Tempat Lahir (Sesuai KTP)" required error={errors.tempatLahir}><input className={inputCls} placeholder="Kota lahir sesuai KTP" value={form.tempatLahir} onChange={set('tempatLahir')} /></Field>
-                <Field label="Tanggal Lahir (Sesuai KTP)" required error={errors.tanggalLahir}><input type="date" className={inputCls} value={form.tanggalLahir} onChange={set('tanggalLahir')} /></Field>
-                <Field label="Umur" required error={errors.umur}><input type="number" className={inputCls} placeholder="25" value={form.umur} onChange={set('umur')} /></Field>
+                <Field label="Nama Lengkap" required error={errors.namaRomaji}><input className={inputCls} maxLength={100} autoComplete="name" placeholder="Nama lengkap sesuai KTP" value={form.namaRomaji} onChange={set('namaRomaji')} /></Field>
+                <Field label="Tempat Lahir (Sesuai KTP)" required error={errors.tempatLahir}><input className={inputCls} maxLength={100} placeholder="Kota lahir sesuai KTP" value={form.tempatLahir} onChange={set('tempatLahir')} /></Field>
+                <Field label="Tanggal Lahir (Sesuai KTP)" required error={errors.tanggalLahir}><input type="date" className={inputCls} min="1950-01-01" max={new Date().toISOString().slice(0, 10)} value={form.tanggalLahir} onChange={set('tanggalLahir')} /></Field>
+                <Field label="Umur (otomatis dari tanggal lahir)" error={errors.umur}><input className={`${inputCls} cursor-not-allowed bg-slate-100 text-slate-600`} placeholder="Isi tanggal lahir" value={form.umur ? `${form.umur} tahun` : ''} readOnly tabIndex={-1} /></Field>
                 <Field label="Jenis Kelamin" required error={errors.jenisKelamin}>
-                  <select className={inputCls} value={form.jenisKelamin} onChange={set('jenisKelamin')}><option value="">Pilih...</option><option>Laki-laki</option><option>Perempuan</option></select>
+                  <select className={inputCls} value={form.jenisKelamin} onChange={set('jenisKelamin')}><option value="">Pilih...</option>{OPT.jenisKelamin.map(o => <option key={o}>{o}</option>)}</select>
                 </Field>
                 <Field label="Status Pernikahan" required error={errors.statusPernikahan}>
-                  <select className={inputCls} value={form.statusPernikahan} onChange={set('statusPernikahan')}><option value="">Pilih...</option><option>Belum Menikah</option><option>Menikah</option><option>Cerai Hidup</option><option>Cerai Mati</option></select>
+                  <select className={inputCls} value={form.statusPernikahan} onChange={set('statusPernikahan')}><option value="">Pilih...</option>{OPT.statusPernikahan.map(o => <option key={o}>{o}</option>)}</select>
                 </Field>
                 <Field label="Agama" required error={errors.agama}>
-                  <select className={inputCls} value={form.agama} onChange={set('agama')}><option value="">Pilih...</option><option>Islam</option><option>Kristen</option><option>Katolik</option><option>Hindu</option><option>Buddha</option><option>Konghucu</option></select>
+                  <select className={inputCls} value={form.agama} onChange={set('agama')}><option value="">Pilih...</option>{OPT.agama.map(o => <option key={o}>{o}</option>)}</select>
                 </Field>
-                <Field label="Tinggi Badan (cm)" required error={errors.tinggiBadan}><input type="number" className={inputCls} placeholder="165" value={form.tinggiBadan} onChange={set('tinggiBadan')} /></Field>
-                <Field label="Berat Badan (kg)" required error={errors.beratBadan}><input type="number" className={inputCls} placeholder="60" value={form.beratBadan} onChange={set('beratBadan')} /></Field>
+                <Field label="Tinggi Badan (cm)" required error={errors.tinggiBadan}><input type="number" inputMode="decimal" min={100} max={250} className={inputCls} placeholder="165" value={form.tinggiBadan} onChange={set('tinggiBadan')} /></Field>
+                <Field label="Berat Badan (kg)" required error={errors.beratBadan}><input type="number" inputMode="decimal" min={30} max={200} className={inputCls} placeholder="60" value={form.beratBadan} onChange={set('beratBadan')} /></Field>
                 <Field label="Golongan Darah" required error={errors.golonganDarah}>
-                  <select className={inputCls} value={form.golonganDarah} onChange={set('golonganDarah')}><option value="">Pilih...</option><option>A</option><option>B</option><option>AB</option><option>O</option></select>
+                  <select className={inputCls} value={form.golonganDarah} onChange={set('golonganDarah')}><option value="">Pilih...</option>{OPT.golonganDarah.map(o => <option key={o}>{o}</option>)}</select>
                 </Field>
                 <Field label="Tangan Dominan" required error={errors.tanganDominan}>
-                  <select className={inputCls} value={form.tanganDominan} onChange={set('tanganDominan')}><option value="">Pilih...</option><option>Kanan</option><option>Kiri</option></select>
+                  <select className={inputCls} value={form.tanganDominan} onChange={set('tanganDominan')}><option value="">Pilih...</option>{OPT.tanganDominan.map(o => <option key={o}>{o}</option>)}</select>
                 </Field>
                 <Field label="Ukuran Baju" required error={errors.ukuranBaju}>
-                  <select className={inputCls} value={form.ukuranBaju} onChange={set('ukuranBaju')}><option value="">Pilih...</option><option>S</option><option>M</option><option>L</option><option>XL</option><option>XXL</option></select>
+                  <select className={inputCls} value={form.ukuranBaju} onChange={set('ukuranBaju')}><option value="">Pilih...</option>{OPT.ukuranBaju.map(o => <option key={o}>{o}</option>)}</select>
                 </Field>
-                <Field label="Lingkar Pinggang (cm)"><input type="number" className={inputCls} placeholder="80" value={form.lingkarPinggang} onChange={set('lingkarPinggang')} /></Field>
-                <Field label="Panjang Telapak Kaki (cm)"><input type="number" className={inputCls} placeholder="25.5" value={form.panjangTelapakKaki} onChange={set('panjangTelapakKaki')} /></Field>
-                <Field label="SIM yang Dimiliki">
+                <Field label="Lingkar Pinggang (cm)" error={errors.lingkarPinggang}><input type="number" inputMode="decimal" min={40} max={200} className={inputCls} placeholder="80" value={form.lingkarPinggang} onChange={set('lingkarPinggang')} /></Field>
+                <Field label="Panjang Telapak Kaki (cm)" error={errors.panjangTelapakKaki}><input type="number" inputMode="decimal" step="0.5" min={15} max={35} className={inputCls} placeholder="25.5" value={form.panjangTelapakKaki} onChange={set('panjangTelapakKaki')} /></Field>
+                <Field label="SIM yang Dimiliki" error={errors.sim}>
                   <select className={inputCls} value={form.sim} onChange={set('sim')}>
                     <option value="">Pilih...</option>
-                    <option>SIM A</option>
-                    <option>SIM B1</option>
-                    <option>SIM B2</option>
-                    <option>SIM C</option>
-                    <option>SIM D</option>
-                    <option>SIM Internasional</option>
-                    <option>Tidak Punya SIM</option>
+                    {OPT.sim.map(o => <option key={o}>{o}</option>)}
                   </select>
                 </Field>
               </div>
@@ -1856,8 +2397,8 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
               <h2 className="mb-4 text-sm font-bold text-slate-800">{adminKandidatId ? 'Kontak & Alamat' : '📍 KONTAK & ALAMAT'}</h2>
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 <Field label="Nomor HP" required error={errors.noHp}><input type="tel" inputMode="tel" autoComplete="tel" className={inputCls} placeholder="Contoh: 081234567890" value={form.noHp} onChange={set('noHp')} /></Field>
-                <Field label="Email Kontak" required error={errors.email}><input type="email" inputMode="email" autoComplete="email" className={inputCls} placeholder="nama@email.com" value={form.email} onChange={set('email')} /></Field>
-                <Field label="Nama Orang Tua / Wali" required error={errors.namaOrtu}><input className={inputCls} placeholder="Nama" value={form.namaOrtu} onChange={set('namaOrtu')} /></Field>
+                <Field label="Email Kontak" required error={errors.email}><input type="email" inputMode="email" autoComplete="email" maxLength={100} className={inputCls} placeholder="nama@email.com" value={form.email} onChange={set('email')} /></Field>
+                <Field label="Nama Orang Tua / Wali" required error={errors.namaOrtu}><input className={inputCls} maxLength={100} placeholder="Nama" value={form.namaOrtu} onChange={set('namaOrtu')} /></Field>
                 <Field label="No. HP Orang Tua" required error={errors.noHpOrtu}><input type="tel" inputMode="tel" className={inputCls} placeholder="Contoh: 081234567890" value={form.noHpOrtu} onChange={set('noHpOrtu')} /></Field>
               </div>
               <div className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -1924,7 +2465,7 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
               </div>
               <div className="mt-4">
                 <Field label="Alamat Lengkap (detail, RT/RW & no. rumah)" required error={errors.alamatLengkap}>
-                  <textarea className={`${inputCls} min-h-[70px]`} placeholder="Jl. ..., RT/RW ..." value={form.alamatLengkap} onChange={set('alamatLengkap')} />
+                  <textarea className={`${inputCls} min-h-[70px]`} maxLength={500} placeholder="Jl. ..., RT/RW ..." value={form.alamatLengkap} onChange={set('alamatLengkap')} />
                 </Field>
                 </div>
               </div>
@@ -1937,17 +2478,17 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <YesNo label="Sudah Vaksin?" required value={form.sudahVaksin} error={errors.sudahVaksin} onChange={v => { setForm(f => ({ ...f, sudahVaksin: v })); clearErrors(['sudahVaksin', 'kondisiKesehatan', 'berkacamata', 'lensaKontak', 'butaWarna', 'bertato', 'merokok', 'minumAlkohol', 'riwayatPenyakit']) }} />
               <Field label="Kondisi Kesehatan Saat Ini" required error={errors.kondisiKesehatan}>
-                <select className={inputCls} value={form.kondisiKesehatan} onChange={e => { set('kondisiKesehatan')(e); clearErrors(['catatanKesehatan']) }}><option value="">Pilih...</option><option>Sehat</option><option>Sehat dengan catatan</option></select>
+                <select className={inputCls} value={form.kondisiKesehatan} onChange={e => { set('kondisiKesehatan')(e); clearErrors(['catatanKesehatan']) }}><option value="">Pilih...</option>{OPT.kondisiKesehatan.map(o => <option key={o}>{o}</option>)}</select>
               </Field>
               {form.kondisiKesehatan === 'Sehat dengan catatan' && (
                 <div className="sm:col-span-3">
                   <Field label="Catatan Kondisi Kesehatan" required error={errors.catatanKesehatan}>
-                    <textarea className={`${inputCls} min-h-[70px]`} placeholder="Jelaskan catatan kondisi kesehatan Anda..." value={form.catatanKesehatan} onChange={set('catatanKesehatan')} />
+                    <textarea className={`${inputCls} min-h-[70px]`} maxLength={1000} placeholder="Jelaskan catatan kondisi kesehatan Anda..." value={form.catatanKesehatan} onChange={set('catatanKesehatan')} />
                   </Field>
                 </div>
               )}
-              <Field label="Penglihatan Kanan"><input className={inputCls} placeholder="Normal / Minus -2.5" value={form.penglihatanKanan} onChange={set('penglihatanKanan')} /></Field>
-              <Field label="Penglihatan Kiri"><input className={inputCls} placeholder="Normal / Minus -1.5" value={form.penglihatanKiri} onChange={set('penglihatanKiri')} /></Field>
+              <Field label="Penglihatan Kanan" error={errors.penglihatanKanan}><input className={inputCls} maxLength={50} placeholder="Normal / Minus -2.5" value={form.penglihatanKanan} onChange={set('penglihatanKanan')} /></Field>
+              <Field label="Penglihatan Kiri" error={errors.penglihatanKiri}><input className={inputCls} maxLength={50} placeholder="Normal / Minus -1.5" value={form.penglihatanKiri} onChange={set('penglihatanKiri')} /></Field>
               <YesNo label="Berkacamata?" required value={form.berkacamata} error={errors.berkacamata} onChange={v => setForm(f => ({ ...f, berkacamata: v }))} />
               <YesNo label="Menggunakan Lensa Kontak?" required value={form.lensaKontak} error={errors.lensaKontak} onChange={v => setForm(f => ({ ...f, lensaKontak: v }))} />
               <YesNo label="Buta Warna?" required value={form.butaWarna} error={errors.butaWarna} onChange={v => { setForm(f => ({ ...f, butaWarna: v, jenisButaWarna: '' })); clearErrors(['jenisButaWarna']) }} />
@@ -1955,8 +2496,7 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
                 <Field label="Jenis Buta Warna" required error={errors.jenisButaWarna}>
                   <select className={inputCls} value={form.jenisButaWarna} onChange={set('jenisButaWarna')}>
                     <option value="">Pilih...</option>
-                    <option>Parsial</option>
-                    <option>Total</option>
+                    {OPT.jenisButaWarna.map(o => <option key={o}>{o}</option>)}
                   </select>
                 </Field>
               )}
@@ -1965,7 +2505,7 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
               <YesNo label="Minum Alkohol?" required value={form.minumAlkohol} error={errors.minumAlkohol} onChange={v => setForm(f => ({ ...f, minumAlkohol: v }))} />
               <div className="sm:col-span-3">
                 <Field label="Riwayat Penyakit / Cedera" required error={errors.riwayatPenyakit}>
-                  <textarea className={`${inputCls} min-h-[70px]`} placeholder="Cedera, patah tulang, penyakit kronis, dll. Isi 'Tidak ada' jika tidak ada." value={form.riwayatPenyakit} onChange={set('riwayatPenyakit')} />
+                  <textarea className={`${inputCls} min-h-[70px]`} maxLength={1000} placeholder="Cedera, patah tulang, penyakit kronis, dll. Isi 'Tidak ada' jika tidak ada." value={form.riwayatPenyakit} onChange={set('riwayatPenyakit')} />
                 </Field>
               </div>
             </div>
@@ -1979,22 +2519,26 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
               <Field label="Pendidikan Terakhir" required error={errors.pendidikanTerakhir}>
                   <select className={inputCls} value={form.pendidikanTerakhir} onChange={set('pendidikanTerakhir')}>
                     <option value="">Pilih pendidikan terakhir...</option>
-                    <option>SD / Sederajat</option>
-                    <option>SMP / Sederajat</option>
-                    <option>SMA / SMK / MA / Sederajat</option>
-                    <option>Paket A / B / C</option>
-                    <option>Diploma I / II / III / IV (D1–D4)</option>
-                    <option>Sarjana (S1)</option>
-                    <option>Magister (S2)</option>
-                    <option>Doktor (S3)</option>
+                    {OPT.pendidikanTerakhir.map(o => <option key={o}>{o}</option>)}
                   </select>
                 </Field>
             </div>
             <div className="space-y-4">
-              <EducationBlock title="SD" required value={pendidikan.SD} onChange={v => { setPendidikan(p => ({ ...p, SD: v })); clearStepErrors(2) }} getError={k => errors[`SD.${k}`]} ijazah={pendidikanIjazah.SD} onIjazah={f => { setPendidikanIjazah(p => ({ ...p, SD: f })); clearStepErrors(2) }} savedIjazah={localDokumen['ijazah_sd'] || null} />
-              <EducationBlock title="SMP" required value={pendidikan.SMP} onChange={v => { setPendidikan(p => ({ ...p, SMP: v })); clearStepErrors(2) }} getError={k => errors[`SMP.${k}`]} ijazah={pendidikanIjazah.SMP} onIjazah={f => { setPendidikanIjazah(p => ({ ...p, SMP: f })); clearStepErrors(2) }} savedIjazah={localDokumen['ijazah_smp'] || null} />
-              <EducationBlock title="SMA/SMK" value={pendidikan['SMA/SMK']} onChange={v => setPendidikan(p => ({ ...p, 'SMA/SMK': v }))} ijazah={pendidikanIjazah['SMA/SMK']} onIjazah={f => setPendidikanIjazah(p => ({ ...p, 'SMA/SMK': f }))} savedIjazah={localDokumen['ijazah_sma'] || null} />
-              <EducationBlock title="Perguruan Tinggi" value={pendidikan['Perguruan Tinggi']} onChange={v => setPendidikan(p => ({ ...p, 'Perguruan Tinggi': v }))} ijazah={pendidikanIjazah['Perguruan Tinggi']} onIjazah={f => setPendidikanIjazah(p => ({ ...p, 'Perguruan Tinggi': f }))} savedIjazah={localDokumen['ijazah_pt'] || null} />
+              {(['SD', 'SMP', 'SMA/SMK', 'Perguruan Tinggi'] as const).map(j => (
+                <EducationBlock
+                  key={j}
+                  title={j}
+                  required={eduRequired[j]}
+                  ijazahRequired={j === 'SD' || j === 'SMP'}
+                  value={pendidikan[j]}
+                  onChange={v => { setPendidikan(p => ({ ...p, [j]: v })); clearStepErrors(2) }}
+                  getError={k => errors[`${j}.${k}`]}
+                  ijazah={pendidikanIjazah[j]}
+                  onIjazah={f => { pickFile(ijazahJenis[j], f, nf => setPendidikanIjazah(p => ({ ...p, [j]: nf }))); clearStepErrors(2) }}
+                  savedIjazah={localDokumen[ijazahJenis[j]] || null}
+                  ijazahStatus={uploadState[ijazahJenis[j]]}
+                />
+              ))}
             </div>
           </div>
         )}
@@ -2016,7 +2560,7 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
             ) : (
               <div className="space-y-4">
                 {pengalaman.map((p, i) => (
-                  <ExperienceCard key={i} value={p} onChange={v => { setPengalaman(prev => prev.map((x, xI) => xI === i ? v : x)); clearStepErrors(3) }} onRemove={() => setPengalaman(prev => prev.filter((_, xI) => xI !== i))} getError={k => errors[`pengalaman.${i}.${k}`]} paklaring={pengalamanPaklaring[i] || null} onPaklaring={f => { setPengalamanPaklaring(prev => ({ ...prev, [i]: f })); clearStepErrors(3) }} savedPaklaring={localDokumen[`paklaring_${i + 1}`] || null} />
+                  <ExperienceCard key={i} value={p} onChange={v => { setPengalaman(prev => prev.map((x, xI) => xI === i ? v : x)); clearStepErrors(3) }} onRemove={() => { setPengalaman(prev => prev.filter((_, xI) => xI !== i)); clearStepErrors(3) }} getError={k => errors[`pengalaman.${i}.${k}`]} paklaring={pengalamanPaklaring[i] || null} onPaklaring={f => { pickFile(`paklaring_${i + 1}`, f, nf => setPengalamanPaklaring(prev => ({ ...prev, [i]: nf }))); clearStepErrors(3) }} savedPaklaring={localDokumen[`paklaring_${i + 1}`] || null} paklaringStatus={uploadState[`paklaring_${i + 1}`]} />
                 ))}
               </div>
             )}
@@ -2030,17 +2574,17 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
               <>
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <Field label="Level JLPT" required error={errors.levelJlpt}>
-                <select className={inputCls} value={form.levelJlpt} onChange={set('levelJlpt')}><option value="">Pilih level...</option><option>N5</option><option>N4</option><option>N3</option><option>N2</option><option>N1</option></select>
+                <select className={inputCls} value={form.levelJlpt} onChange={set('levelJlpt')}><option value="">Pilih level...</option>{OPT.levelJlpt.map(o => <option key={o}>{o}</option>)}</select>
               </Field>
-              <Field label="Level JFT (opsional)">
-                <select className={inputCls} value={form.levelJft} onChange={set('levelJft')}><option value="">Pilih level...</option><option>A1</option><option>A2</option><option>B1</option><option>B2</option><option>C1</option><option>C2</option></select>
+              <Field label="Level JFT (opsional)" error={errors.levelJft}>
+                <select className={inputCls} value={form.levelJft} onChange={set('levelJft')}><option value="">Pilih level...</option>{OPT.levelJft.map(o => <option key={o}>{o}</option>)}</select>
               </Field>
-              <Field label="Lama Belajar Bahasa Jepang" required error={errors.lamaBelajarJepang}><input className={inputCls} placeholder="6 bulan, 1 tahun, dll." value={form.lamaBelajarJepang} onChange={set('lamaBelajarJepang')} /></Field>
+              <Field label="Lama Belajar Bahasa Jepang" required error={errors.lamaBelajarJepang}><input className={inputCls} maxLength={50} placeholder="6 bulan, 1 tahun, dll." value={form.lamaBelajarJepang} onChange={set('lamaBelajarJepang')} /></Field>
               <Field label="Level Bahasa Jepang" required error={errors.levelBahasaJepang}>
-                <select className={inputCls} value={form.levelBahasaJepang} onChange={set('levelBahasaJepang')}><option value="">Pilih...</option><option>Dasar</option><option>Menengah</option><option>Lancar</option></select>
+                <select className={inputCls} value={form.levelBahasaJepang} onChange={set('levelBahasaJepang')}><option value="">Pilih...</option>{OPT.levelBahasaJepang.map(o => <option key={o}>{o}</option>)}</select>
               </Field>
-              <Field label="ID Prometric (opsional)"><input className={inputCls} placeholder="ID Prometric" value={form.idPrometric} onChange={set('idPrometric')} /></Field>
-              <Field label="Password Prometric (opsional)"><input className={inputCls} placeholder="Password" value={form.passwordPrometric} onChange={set('passwordPrometric')} /></Field>
+              <Field label="ID Prometric (opsional)" error={errors.idPrometric}><input className={inputCls} maxLength={50} autoComplete="off" placeholder="ID Prometric" value={form.idPrometric} onChange={set('idPrometric')} /></Field>
+              <Field label="Password Prometric (opsional)" error={errors.passwordPrometric}><input type="password" className={inputCls} maxLength={100} autoComplete="new-password" placeholder="Password" value={form.passwordPrometric} onChange={set('passwordPrometric')} /></Field>
             </div>
 
             <div className="mt-6">
@@ -2051,7 +2595,7 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
                   return (
                     <label
                       key={f}
-                      onClick={() => toggleSsw(f)}
+                      onClick={() => { toggleSsw(f); clearErrors(['sertifikatSsw']) }}
                       className={`flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-xs font-medium transition ${
                         on ? 'border-[#0E6187] bg-[#0E6187]/5 text-[#0E6187]' : 'border-slate-200 text-slate-600 hover:border-slate-300'
                       }`}
@@ -2064,6 +2608,10 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
                   )
                 })}
               </div>
+              {sswSelected.size > 0 && (
+                <p className="mt-2 text-[11px] text-slate-500">Upload sertifikatnya di langkah <b>Dokumen</b>.</p>
+              )}
+              {errors.sertifikatSsw && showAllErrors && <ErrorText>{errors.sertifikatSsw}</ErrorText>}
             </div>
               </>
             ) : (
@@ -2078,10 +2626,12 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
             <div className="mt-6">
               <p className="mb-1 text-xs font-semibold text-slate-600">Keahlian yang Dimiliki</p>
               <p className="mb-2 text-[11px] text-slate-400">Pilih minimal 1 dan maksimal 3 keahlian. Setiap keahlian diisi detail beserta sertifikat (opsional).</p>
-              {errors.keahlian && (
-                <p className="mb-2 flex items-center gap-1 text-xs font-medium text-red-500">
-                  <AlertCircle size={12} />
-                  {errors.keahlian}
+              {errors.keahlianPilihan && showAllErrors && (
+                <div data-invalid="true" className="mb-2"><ErrorText>{errors.keahlianPilihan}</ErrorText></div>
+              )}
+              {keahlianLimitMsg && (
+                <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-amber-700">
+                  <AlertCircle size={14} /> Maksimal 3 keahlian. Hapus centang salah satu keahlian jika ingin memilih yang lain.
                 </p>
               )}
               <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-4">
@@ -2119,16 +2669,16 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
                               {tingkatKeahlianOptions.map(o => <option key={o}>{o}</option>)}
                             </select>
                           </Field>
-                          <Field label="Lama pengalaman" required error={ke('lama')}>
-                            <input type="number" min={0} className={inputCls} placeholder="mis. 3" value={k.lama_pengalaman} onChange={e => setKeahlianField(k.skill, 'lama_pengalaman', e.target.value)} />
+                          <Field label="Lama pengalaman (tahun)" required error={ke('lama')}>
+                            <input className={inputCls} inputMode="numeric" maxLength={2} placeholder="mis. 3 (isi 0 jika belum)" value={k.lama_pengalaman} onChange={e => setKeahlianField(k.skill, 'lama_pengalaman', onlyDigits(e.target.value))} />
                           </Field>
                           <div className="sm:col-span-2">
                             <Field label="Deskripsi keahlian" required error={ke('deskripsi')}>
-                              <textarea className={`${inputCls} min-h-[70px]`} placeholder="Jelaskan kemampuan dan pengalaman Anda..." value={k.deskripsi} onChange={e => setKeahlianField(k.skill, 'deskripsi', e.target.value)} />
+                              <textarea className={`${inputCls} min-h-[70px]`} maxLength={500} placeholder="Jelaskan kemampuan dan pengalaman Anda..." value={k.deskripsi} onChange={e => setKeahlianField(k.skill, 'deskripsi', e.target.value)} />
                             </Field>
                           </div>
                           <div className="sm:col-span-2">
-                            <UploadRow label="Sertifikat Keahlian" note="Opsional — Maks 500KB" maxKB={500} file={k.sertifikat} onFileChange={f => setKeahlianSertifikat(k.skill, f)} saved={localDokumen[`keahlian_sertifikat_${i + 1}`] || null} />
+                            <UploadRow label="Sertifikat Keahlian" note="Opsional" maxKB={500} file={k.sertifikat} onFileChange={f => pickFile(`keahlian_sertifikat_${i + 1}`, f, nf => setKeahlianSertifikat(k.skill, nf))} saved={localDokumen[`keahlian_sertifikat_${i + 1}`] || null} uploading={uploadState[`keahlian_sertifikat_${i + 1}`]?.uploading} uploadError={uploadState[`keahlian_sertifikat_${i + 1}`]?.error} />
                           </div>
                         </div>
                       </div>
@@ -2145,16 +2695,16 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
             <h2 className="mb-4 text-sm font-bold text-slate-800">{adminKandidatId ? '6. Data Keluarga' : 'DATA KELUARGA（家族構成）'}</h2>
             <div className="mb-5 max-w-sm">
               <Field label="Penghasilan Keluarga / Bulan (Rp)" required error={errors.penghasilanKeluarga}>
-                <input type="number" className={inputCls} placeholder="5000000" value={form.penghasilanKeluarga} onChange={set('penghasilanKeluarga')} />
+                <input className={inputCls} inputMode="numeric" maxLength={12} placeholder="5000000" value={form.penghasilanKeluarga} onChange={set('penghasilanKeluarga')} />
               </Field>
             </div>
             <div className="space-y-4">
               <FamilyMemberCard title="Ayah" hubungan="Ayah" required value={ayah} onChange={v => { setAyah(v); clearStepErrors(5) }} getError={k => errors[`Ayah.${k}`]} />
               <FamilyMemberCard title="Ibu" hubungan="Ibu" required value={ibu} onChange={v => { setIbu(v); clearStepErrors(5) }} getError={k => errors[`Ibu.${k}`]} />
-              <MultiFamily title="Suami" addLabel="Tambah Suami" values={suami} onChange={setSuami} />
-              <MultiFamily title="Istri" addLabel="Tambah Istri" values={istri} onChange={setIstri} />
-              <MultiFamily title="Kakak" addLabel="Tambah Kakak" values={kakak} onChange={setKakak} />
-              <MultiFamily title="Adik" addLabel="Tambah Adik" values={adik} onChange={setAdik} />
+              <MultiFamily title="Suami" addLabel="Tambah Suami" values={suami} onChange={v => { setSuami(v); clearStepErrors(5) }} getError={k => errors[`Suami.${k}`]} />
+              <MultiFamily title="Istri" addLabel="Tambah Istri" values={istri} onChange={v => { setIstri(v); clearStepErrors(5) }} getError={k => errors[`Istri.${k}`]} />
+              <MultiFamily title="Kakak" addLabel="Tambah Kakak" values={kakak} onChange={v => { setKakak(v); clearStepErrors(5) }} getError={k => errors[`Kakak.${k}`]} />
+              <MultiFamily title="Adik" addLabel="Tambah Adik" values={adik} onChange={v => { setAdik(v); clearStepErrors(5) }} getError={k => errors[`Adik.${k}`]} />
             </div>
           </div>
         )}
@@ -2170,15 +2720,15 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
 
             {form.keluargaDiJepang === 'Ya' && (
               <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                <Field label="Hubungan (opsional)" error={errors.hubunganKeluargaJepang}><input className={inputCls} placeholder="Kakak, Ayah, dll." value={form.hubunganKeluargaJepang} onChange={set('hubunganKeluargaJepang')} /></Field>
-                <Field label="Status Kerabat di Jepang (opsional)" error={errors.statusKerabatJepang}><input className={inputCls} placeholder="TG, Magang, dll." value={form.statusKerabatJepang} onChange={set('statusKerabatJepang')} /></Field>
-                <Field label="Kontak Keluarga di Jepang (opsional)" error={errors.kontakKeluargaJepang}><input className={inputCls} placeholder="No. HP / kontak keluarga" value={form.kontakKeluargaJepang} onChange={set('kontakKeluargaJepang')} /></Field>
+                <Field label="Hubungan (opsional)" error={errors.hubunganKeluargaJepang}><input className={inputCls} maxLength={100} placeholder="Kakak, Ayah, dll." value={form.hubunganKeluargaJepang} onChange={set('hubunganKeluargaJepang')} /></Field>
+                <Field label="Status Kerabat di Jepang (opsional)" error={errors.statusKerabatJepang}><input className={inputCls} maxLength={100} placeholder="TG, Magang, dll." value={form.statusKerabatJepang} onChange={set('statusKerabatJepang')} /></Field>
+                <Field label="Kontak Keluarga di Jepang (opsional)" error={errors.kontakKeluargaJepang}><input className={inputCls} maxLength={100} placeholder="No. HP / kontak keluarga" value={form.kontakKeluargaJepang} onChange={set('kontakKeluargaJepang')} /></Field>
               </div>
             )}
 
             {form.kenalanDiJepang === 'Ya' && (
               <div className="mt-4">
-                <Field label="Detail Kenalan (Nama, Alamat, Kontak)" error={errors.detailKenalan}><textarea className={`${inputCls} min-h-[70px]`} placeholder="Nama, alamat, dan kontak kenalan di Jepang..." value={form.detailKenalan} onChange={set('detailKenalan')} /></Field>
+                <Field label="Detail Kenalan (Nama, Alamat, Kontak)" error={errors.detailKenalan}><textarea className={`${inputCls} min-h-[70px]`} maxLength={1000} placeholder="Nama, alamat, dan kontak kenalan di Jepang..." value={form.detailKenalan} onChange={set('detailKenalan')} /></Field>
               </div>
             )}
           </div>
@@ -2191,37 +2741,37 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
               <strong>Semua isian pada langkah ini wajib ditulis dalam bahasa Jepang (日本語で記入)</strong> karena akan dicantumkan pada CV yang dikirim ke perusahaan di Jepang. Gunakan contoh-contoh di bawah sebagai panduan. Tulis dalam bentuk <em>ます／たい</em> (polite) dan hindari penggunaan placeholder.
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Tujuan ke Jepang" required error={errors.tujuanKeJepang} hint="日本の製造業で働き、日本の経済発展に貢献したいと思っています。"><textarea className={`${inputCls} min-h-[70px]`} placeholder="例：日本の製造業で働き、日本の経済発展に貢献したいと思っています。" value={form.tujuanKeJepang} onChange={set('tujuanKeJepang')} /></Field>
-              <Field label="Alasan Ingin ke Jepang" required error={errors.alasanKeJepang} hint="日本の先端技術と高い品質に惹かれ、技術を磨きたいと考えています。"><textarea className={`${inputCls} min-h-[70px]`} placeholder="例：日本の先端技術と高い品質に惹かれ、技術を磨きたいと考えています。" value={form.alasanKeJepang} onChange={set('alasanKeJepang')} /></Field>
-              <Field label="Cita-cita Setelah Pulang dari Jepang" required error={errors.citaCitaSetelahJepang} hint="帰国後は母国の発展に貢献し、教育分野で後輩の育成に尽力したいと考えています。"><textarea className={`${inputCls} min-h-[70px]`} placeholder="例：帰国後は母国の発展に貢献し、教育分野で後輩の育成に尽力したいと考えています。" value={form.citaCitaSetelahJepang} onChange={set('citaCitaSetelahJepang')} /></Field>
-              <Field label="Rencana Pengiriman Uang/Bulan ke Indonesia (Rp)" required error={errors.rencanaPengirimanUang}><input type="number" className={inputCls} placeholder="3000000" value={form.rencanaPengirimanUang} onChange={set('rencanaPengirimanUang')} /></Field>
-              <Field label="Kelebihan Diri" required error={errors.kelebihanDiri} hint="責任感が強く、チームワークを大切にする性格です。"><textarea className={`${inputCls} min-h-[70px]`} placeholder="例：責任感が強く、チームワークを大切にする性格です。" value={form.kelebihanDiri} onChange={set('kelebihanDiri')} /></Field>
-              <Field label="Kekurangan Diri" required error={errors.kekuranganDiri} hint="自分の意見をうまく伝えられないことがあります。"><textarea className={`${inputCls} min-h-[70px]`} placeholder="例：自分の意見をうまく伝えられないことがあります。" value={form.kekuranganDiri} onChange={set('kekuranganDiri')} /></Field>
-              <Field label="Hobi" required error={errors.hobi} hint="読書、ジョギング、料理"><textarea className={`${inputCls} min-h-[70px]`} placeholder="例：読書、ジョギング、料理" value={form.hobi} onChange={set('hobi')} /></Field>
-              <Field label="Keahlian" required error={errors.keahlian} hint="野菜栽培と収穫、トラック運転、清掃作業"><textarea className={`${inputCls} min-h-[70px]`} placeholder="例：野菜栽培と収穫、トラック運転、清掃作業" value={form.keahlian} onChange={set('keahlian')} /></Field>
+              <Field label="Tujuan ke Jepang" required error={errors.tujuanKeJepang} hint="日本の製造業で働き、日本の経済発展に貢献したいと思っています。"><textarea lang="ja" className={`${inputCls} min-h-[70px]`} maxLength={1000} placeholder="例：日本の製造業で働き、日本の経済発展に貢献したいと思っています。" value={form.tujuanKeJepang} onChange={set('tujuanKeJepang')} /></Field>
+              <Field label="Alasan Ingin ke Jepang" required error={errors.alasanKeJepang} hint="日本の先端技術と高い品質に惹かれ、技術を磨きたいと考えています。"><textarea lang="ja" className={`${inputCls} min-h-[70px]`} maxLength={1000} placeholder="例：日本の先端技術と高い品質に惹かれ、技術を磨きたいと考えています。" value={form.alasanKeJepang} onChange={set('alasanKeJepang')} /></Field>
+              <Field label="Cita-cita Setelah Pulang dari Jepang" required error={errors.citaCitaSetelahJepang} hint="帰国後は母国の発展に貢献し、教育分野で後輩の育成に尽力したいと考えています。"><textarea lang="ja" className={`${inputCls} min-h-[70px]`} maxLength={1000} placeholder="例：帰国後は母国の発展に貢献し、教育分野で後輩の育成に尽力したいと考えています。" value={form.citaCitaSetelahJepang} onChange={set('citaCitaSetelahJepang')} /></Field>
+              <Field label="Rencana Pengiriman Uang/Bulan ke Indonesia (Rp)" required error={errors.rencanaPengirimanUang}><input className={inputCls} inputMode="numeric" maxLength={12} placeholder="3000000" value={form.rencanaPengirimanUang} onChange={set('rencanaPengirimanUang')} /></Field>
+              <Field label="Kelebihan Diri" required error={errors.kelebihanDiri} hint="責任感が強く、チームワークを大切にする性格です。"><textarea lang="ja" className={`${inputCls} min-h-[70px]`} maxLength={1000} placeholder="例：責任感が強く、チームワークを大切にする性格です。" value={form.kelebihanDiri} onChange={set('kelebihanDiri')} /></Field>
+              <Field label="Kekurangan Diri" required error={errors.kekuranganDiri} hint="自分の意見をうまく伝えられないことがあります。"><textarea lang="ja" className={`${inputCls} min-h-[70px]`} maxLength={1000} placeholder="例：自分の意見をうまく伝えられないことがあります。" value={form.kekuranganDiri} onChange={set('kekuranganDiri')} /></Field>
+              <Field label="Hobi" required error={errors.hobi} hint="読書、ジョギング、料理"><textarea lang="ja" className={`${inputCls} min-h-[70px]`} maxLength={1000} placeholder="例：読書、ジョギング、料理" value={form.hobi} onChange={set('hobi')} /></Field>
+              <Field label="Keahlian" required error={errors.keahlian} hint="野菜栽培と収穫、トラック運転、清掃作業"><textarea lang="ja" className={`${inputCls} min-h-[70px]`} maxLength={1000} placeholder="例：野菜栽培と収穫、トラック運転、清掃作業" value={form.keahlian} onChange={set('keahlian')} /></Field>
               <div className="sm:col-span-2">
-                <Field label="Promosi Diri (自己PR)" error={errors.promosiDiri} hint="農作業に熱意と責任をもって取り組み、個々の作物の生育を丁寧に確認します。"><textarea className={`${inputCls} min-h-[70px]`} placeholder="例：農作業に熱意と責任をもって取り組み、個々の作物の生育を丁寧に確認します。" value={form.promosiDiri} onChange={set('promosiDiri')} /></Field>
+                <Field label="Promosi Diri (自己PR)" error={errors.promosiDiri} hint="農作業に熱意と責任をもって取り組み、個々の作物の生育を丁寧に確認します。"><textarea lang="ja" className={`${inputCls} min-h-[70px]`} maxLength={1000} placeholder="例：農作業に熱意と責任をもって取り組み、個々の作物の生育を丁寧に確認します。" value={form.promosiDiri} onChange={set('promosiDiri')} /></Field>
               </div>
               <div className="sm:col-span-2">
-                <Field label="Catatan Tambahan (備考)" error={errors.catatanTambahan} hint="健康状態は良好で、定期的な健康診断の結果も良好です。"><textarea className={`${inputCls} min-h-[70px]`} placeholder="例：健康状態は良好で、定期的な健康診断の結果も良好です。" value={form.catatanTambahan} onChange={set('catatanTambahan')} /></Field>
+                <Field label="Catatan Tambahan (備考)" error={errors.catatanTambahan} hint="健康状態は良好で、定期的な健康診断の結果も良好です。"><textarea lang="ja" className={`${inputCls} min-h-[70px]`} maxLength={1000} placeholder="例：健康状態は良好で、定期的な健康診断の結果も良好です。" value={form.catatanTambahan} onChange={set('catatanTambahan')} /></Field>
               </div>
               <YesNo label="Bersedia Kerja Shift?" required value={form.bersediaShift} error={errors.bersediaShift} onChange={v => setForm(f => ({ ...f, bersediaShift: v }))} />
               <YesNo label="Bersedia Lembur?" required value={form.bersediaLembur} error={errors.bersediaLembur} onChange={v => setForm(f => ({ ...f, bersediaLembur: v }))} />
               <YesNo label="Bersedia Kerja Hari Libur?" required value={form.bersediaHariLibur} error={errors.bersediaHariLibur} onChange={v => setForm(f => ({ ...f, bersediaHariLibur: v }))} />
               <Field label="Lama Ingin Tinggal di Jepang" required error={errors.lamaTinggalJepang}>
-                <select className={inputCls} value={form.lamaTinggalJepang} onChange={set('lamaTinggalJepang')}><option value="">Pilih...</option><option>2-3 tahun</option><option>3-5 tahun</option></select>
+                <select className={inputCls} value={form.lamaTinggalJepang} onChange={set('lamaTinggalJepang')}><option value="">Pilih...</option>{OPT.lamaTinggalJepang.map(o => <option key={o}>{o}</option>)}</select>
               </Field>
               <Field label="Lama Ingin Bekerja di Perusahaan" required error={errors.lamaKerjaPerusahaan}>
-                <select className={inputCls} value={form.lamaKerjaPerusahaan} onChange={set('lamaKerjaPerusahaan')}><option value="">Pilih...</option><option>1-2 tahun</option><option>2-3 tahun</option><option>3-5 tahun</option></select>
+                <select className={inputCls} value={form.lamaKerjaPerusahaan} onChange={set('lamaKerjaPerusahaan')}><option value="">Pilih...</option>{OPT.lamaKerjaPerusahaan.map(o => <option key={o}>{o}</option>)}</select>
               </Field>
               <Field label="Rencana Pulang ke Indonesia (5 tahun)" required error={errors.rencanaPulang}>
-                <select className={inputCls} value={form.rencanaPulang} onChange={set('rencanaPulang')}><option value="">Pilih...</option><option>1-2 kali</option><option>3-4 kali</option><option>Lainnya</option></select>
+                <select className={inputCls} value={form.rencanaPulang} onChange={set('rencanaPulang')}><option value="">Pilih...</option>{OPT.rencanaPulang.map(o => <option key={o}>{o}</option>)}</select>
               </Field>
               <Field label="Sumber Biaya Keberangkatan" required error={errors.sumberBiaya}>
-                <select className={inputCls} value={form.sumberBiaya} onChange={set('sumberBiaya')}><option value="">Pilih...</option><option>Dana Pribadi</option><option>Dana Talang</option></select>
+                <select className={inputCls} value={form.sumberBiaya} onChange={set('sumberBiaya')}><option value="">Pilih...</option>{OPT.sumberBiaya.map(o => <option key={o}>{o}</option>)}</select>
               </Field>
               <Field label="Biaya yang Disiapkan" required error={errors.biayaDisiapkan}>
-                <select className={inputCls} value={form.biayaDisiapkan} onChange={set('biayaDisiapkan')}><option value="">Pilih...</option><option>5-10 Juta</option><option>10-20 Juta</option><option>20-30 Juta</option><option>40-50 Juta</option><option>Lainnya</option></select>
+                <select className={inputCls} value={form.biayaDisiapkan} onChange={set('biayaDisiapkan')}><option value="">Pilih...</option>{OPT.biayaDisiapkan.map(o => <option key={o}>{o}</option>)}</select>
               </Field>
             </div>
           </div>
@@ -2231,11 +2781,11 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
           <div>
             <h2 className="mb-2 text-sm font-bold text-slate-800">{adminKandidatId ? '9. Upload Dokumen Pendukung' : 'UPLOAD DOKUMEN PENDUKUNG'}</h2>
             <div className="mb-5 rounded-lg bg-amber-50 p-4 text-xs leading-relaxed text-amber-800">
-              <p className="mb-1 font-semibold">Batas ukuran file:</p>
-              <p>• Dokumen standar: Maks 500KB</p>
-              <p>• Foto Full Body: Maks 3MB</p>
-              <p>• Video Perkenalan: Maks 20MB</p>
-              <p className="mt-1">Format: JPG, PNG, PDF, MP4. Dokumen dengan tanda * wajib diupload.</p>
+              <p className="mb-1 font-semibold">Ketentuan file:</p>
+              <p>• Dokumen: JPG, PNG, WEBP, atau PDF — maks 500KB</p>
+              <p>• Pas Foto: foto JPG/PNG/WEBP — maks 500KB</p>
+              <p>• Foto Full Body: foto JPG/PNG/WEBP — maks 3MB</p>
+              <p className="mt-1">Berkas langsung diunggah saat dipilih, dan dicek format & ukurannya saat itu juga. Dokumen bertanda * wajib diupload.</p>
             </div>
             <div className="space-y-3">
               {dokumenList.filter(d => !d.level2 || kemampuanEnabled).map(d => (
@@ -2243,85 +2793,29 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
                   key={d.jenis}
                   label={d.label}
                   required={d.required}
-                  note={`Maks ${d.maxKB >= 1000 ? `${Math.round(d.maxKB / 1000)}MB` : `${d.maxKB}KB`}`}
                   maxKB={d.maxKB}
+                  kind={d.kind}
                   file={dokumen[d.jenis] || null}
-                  onFileChange={f => { setDokumen(prev => ({ ...prev, [d.jenis]: f })); clearStepErrors(8) }}
+                  onFileChange={f => { pickFile(d.jenis, f, nf => setDokumen(prev => ({ ...prev, [d.jenis]: nf }))); clearStepErrors(8) }}
                   saved={localDokumen[d.jenis] || null}
                   error={errors[`dokumen.${d.jenis}`]}
+                  uploading={uploadState[d.jenis]?.uploading}
+                  uploadError={uploadState[d.jenis]?.error}
                 />
               ))}
             </div>
 
             {kemampuanEnabled && (
-            <div className="mt-6">
-              <div className="mb-3 flex items-center justify-between">
-                <p className="text-xs font-semibold text-slate-600">Sertifikat SSW (Opsional)</p>
-                <button
-                  onClick={() => setSswCert(prev => [...prev, new File([], '')])}
-                  className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50"
-                >
-                  <Plus size={13} />
-                  Tambah
-                </button>
-              </div>
-              <div className="space-y-3">
-                {sswSaved.map((sv, i) => (
-                  <div key={`ssw-saved-${i}`} className="rounded-lg border border-emerald-200 bg-emerald-50/60 p-3">
-                    <div className="flex items-center justify-between">
-                      <p className="text-xs font-semibold text-emerald-700">Sertifikat SSW (Sudah diupload)</p>
-                    </div>
-                    <a href={sv.url} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-[#0E6187] hover:underline">
-                      <FileText size={13} />
-                      <span className="max-w-[220px] truncate">{sv.nama_file || 'Lihat file'}</span>
-                    </a>
-                  </div>
-                ))}
-                {sswCert.map((file, i) => (
-                  <div key={i} className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
-                    <p className="mb-2 text-xs font-semibold text-slate-600">Sertifikat SSW #{i + 1}</p>
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                      {file.name ? (
-                        <span className="max-w-[220px] truncate text-xs text-slate-500">{file.name}</span>
-                      ) : (
-                        <span className="text-xs text-slate-400">Belum ada file</span>
-                      )}
-                      <div className="flex items-center gap-2">
-                        <button
-                          onClick={() => setSswCert(prev => prev.filter((_, x) => x !== i))}
-                          className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-600 transition hover:bg-red-100"
-                        >
-                          <Trash2 size={12} />
-                          Hapus
-                        </button>
-                        <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50">
-                          <Upload size={13} />
-                          Pilih File
-                          <input
-                            type="file"
-                            className="hidden"
-                            onChange={e => {
-                              const f = e.target.files?.[0] || null
-                              if (f && f.size > 500 * 1024) {
-                                Swal.fire({ icon: 'warning', title: 'File terlalu besar', text: 'Ukuran maks 500KB untuk sertifikat SSW.', confirmButtonColor: '#0E6187' })
-                                e.target.value = ''
-                                return
-                              }
-                              setSswCert(prev => prev.map((x, xI) => xI === i ? (f || x) : x))
-                            }}
-                          />
-                        </label>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-                {sswCert.length === 0 && sswSaved.length === 0 && (
-                  <p className="rounded-lg border border-dashed border-slate-200 py-4 text-center text-xs text-slate-400">
-                    Belum ada sertifikat SSW
-                  </p>
-                )}
-              </div>
-            </div>
+            <SswSection
+              saved={sswSaved}
+              pending={sswCert}
+              jenisOf={f => sswJenisRef.current.get(f)}
+              uploadState={uploadState}
+              required={sswSelected.size > 0}
+              error={showAllErrors ? errors['dokumen.ssw'] : undefined}
+              onAdd={addSswFile}
+              onRemove={f => setSswCert(prev => prev.filter(x => x !== f))}
+            />
             )}
           </div>
         )}
@@ -2332,17 +2826,30 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
           const isLast = activeStep >= steps.length - 1
           return (
             <div className={`sticky z-30 -mx-4 -mb-4 mt-8 rounded-b-xl border-t border-slate-200 bg-white/95 px-4 pb-3 pt-2.5 shadow-[0_-6px_16px_rgba(15,23,42,0.06)] backdrop-blur sm:-mx-6 sm:-mb-6 sm:px-6 ${adminKandidatId ? 'bottom-0' : 'bottom-[60px] lg:bottom-0'}`}>
-              <p className={`mb-2 flex items-center gap-1.5 text-xs font-medium ${sending ? 'text-slate-500' : saved ? 'text-emerald-600' : 'text-amber-600'}`}>
+              {/* Status & pesan kesalahan simpan tampil di sini (tidak memakai popup). */}
+              <p
+                role={saveStatus?.type === 'error' ? 'alert' : 'status'}
+                className={`mb-2 flex items-start gap-1.5 text-xs font-medium ${
+                  sending ? 'text-slate-500'
+                    : saveStatus?.type === 'error' ? 'text-red-600'
+                      : saveStatus?.type === 'warning' ? 'text-amber-700'
+                        : saved ? 'text-emerald-600' : 'text-amber-600'
+                }`}
+              >
                 {sending
-                  ? <><Loader2 size={13} className="animate-spin" /> Sedang menyimpan...</>
-                  : saved
-                    ? <><CheckCircle2 size={13} /> Data langkah ini sudah tersimpan</>
-                    : <><AlertCircle size={13} /> Belum disimpan — klik Simpan{isLast ? ' sebelum mengirim' : ' sebelum lanjut'}</>}
+                  ? <><Loader2 size={13} className="mt-px shrink-0 animate-spin" /> Sedang menyimpan...</>
+                  : anyUploading
+                    ? <><Loader2 size={13} className="mt-px shrink-0 animate-spin" /> Berkas sedang diunggah...</>
+                    : saveStatus && (saveStatus.type !== 'success' || saved)
+                      ? <>{saveStatus.type === 'success' ? <CheckCircle2 size={13} className="mt-px shrink-0" /> : <AlertCircle size={13} className="mt-px shrink-0" />} <span>{saveStatus.message}</span></>
+                      : saved
+                        ? <><CheckCircle2 size={13} className="mt-px shrink-0" /> Data sudah tersimpan</>
+                        : <><AlertCircle size={13} className="mt-px shrink-0" /> Ada perubahan yang belum disimpan{isLast ? '' : ' — otomatis disimpan saat klik Lanjut'}</>}
               </p>
               <div className="flex items-stretch gap-2">
                 <button
-                  onClick={() => setActiveStep(s => Math.max(0, s - 1))}
-                  disabled={activeStep === 0}
+                  onClick={() => goToStep(Math.max(0, activeStep - 1))}
+                  disabled={activeStep === 0 || sending}
                   aria-label="Kembali ke langkah sebelumnya"
                   className="inline-flex min-h-[48px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-sm font-medium text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 sm:px-4"
                 >
@@ -2352,7 +2859,7 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
                 <div className="flex flex-1 gap-2 sm:justify-end">
                   <button
                     onClick={() => kirim(false)}
-                    disabled={sending}
+                    disabled={sending || anyUploading}
                     className={`inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl border px-4 text-[15px] font-semibold transition disabled:opacity-50 sm:flex-none sm:px-5 sm:text-sm ${
                       saved
                         ? 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'
@@ -2364,16 +2871,18 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
                   </button>
                   {!isLast ? (
                     <button
-                      onClick={() => handleNext(activeStep + 1)}
-                      className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#0E6187] px-4 text-[15px] font-semibold text-white shadow-sm transition hover:bg-[#0a4a6a] sm:flex-none sm:px-6 sm:text-sm"
+                      onClick={() => goToStep(activeStep + 1)}
+                      disabled={sending || anyUploading}
+                      className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#0E6187] px-4 text-[15px] font-semibold text-white shadow-sm transition hover:bg-[#0a4a6a] disabled:opacity-50 sm:flex-none sm:px-6 sm:text-sm"
                     >
+                      {sending ? <Loader2 size={17} className="animate-spin" /> : null}
                       Lanjut
                       <ChevronRight size={17} />
                     </button>
                   ) : (
                     <button
                       onClick={() => handleKirim()}
-                      disabled={sending}
+                      disabled={sending || anyUploading}
                       className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-[15px] font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-50 sm:flex-none sm:px-6 sm:text-sm"
                     >
                       {sending ? <Loader2 size={17} className="animate-spin" /> : <Send size={17} />}
@@ -2386,6 +2895,7 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
           )
         })()}
       </div>
+      </ShowAllErrorsCtx.Provider>
       </div>
 
       {/* ============ Bottom Nav Bar ============ */}

@@ -52,8 +52,14 @@ class User extends Authenticatable
         'rekening_list',
     ];
 
+    // KEAMANAN: jangan pernah ikut terkirim saat model User diubah ke JSON
+    // (mis. GET /api/user, respons login). password_plain hanya ditampilkan
+    // lewat endpoint admin yang memilihnya secara eksplisit.
     protected $hidden = [
         'password',
+        'password_plain',
+        'remember_token',
+        'face_embedding',
     ];
 
     protected $casts = [

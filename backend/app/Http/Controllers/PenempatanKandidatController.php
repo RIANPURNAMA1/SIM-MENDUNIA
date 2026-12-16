@@ -154,12 +154,26 @@ class PenempatanKandidatController extends Controller
             ], 422);
         }
 
+        // KEAMANAN: jenis_dokumen dipakai di nama file & URL upstream, jadi
+        // batasi ke karakter aman (cegah path traversal "../" dan injeksi query).
+        if (!is_string($jenis) || !preg_match('/^[A-Za-z0-9_-]{1,50}$/', $jenis) || !preg_match('/^[A-Za-z0-9_-]{1,64}$/', (string) $id)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Parameter jenis_dokumen tidak valid.',
+            ], 422);
+        }
+
         if (!$request->hasFile('file')) {
             return response()->json([
                 'success' => false,
                 'message' => 'Field file wajib diisi.',
             ], 422);
         }
+
+        // KEAMANAN: hanya dokumen/gambar; tolak skrip (.php dll.).
+        $request->validate([
+            'file' => 'file|mimes:pdf,jpg,jpeg,png,webp|max:10240',
+        ]);
 
         try {
             $file = $request->file('file');
@@ -172,8 +186,9 @@ class PenempatanKandidatController extends Controller
                     $folder = 'uploads/matching-job/' . ($form->pendaftar_id ?: 'unknown');
                     $dir = public_path($folder);
                     File::ensureDirectoryExists($dir);
-                    $safe = preg_replace('/[^a-zA-Z0-9._-]/', '_', $file->getClientOriginalName()) ?: 'file';
-                    $filename = $jenis . '_' . time() . '_' . $safe;
+                    // Nama & ekstensi ditentukan server dari isi file, bukan dari nama file klien.
+                    $ext = in_array($file->extension(), ['pdf', 'jpg', 'jpeg', 'png', 'webp'], true) ? $file->extension() : 'bin';
+                    $filename = $jenis . '_' . time() . '_' . bin2hex(random_bytes(6)) . '.' . $ext;
                     File::copy($file->getRealPath(), $dir . '/' . $filename);
                     $path = $folder . '/' . $filename;
 
@@ -207,7 +222,7 @@ class PenempatanKandidatController extends Controller
                     fopen($file->getRealPath(), 'r'),
                     $file->getClientOriginalName()
                 )
-                ->post($this->baseUrl . "/api/integrasi/kandidat/{$id}/upload-dokumen?jenis_dokumen={$jenis}");
+                ->post($this->baseUrl . '/api/integrasi/kandidat/' . rawurlencode((string) $id) . '/upload-dokumen?jenis_dokumen=' . rawurlencode($jenis));
 
             $body = $response->json();
             if (is_array($body)) {

@@ -40,7 +40,7 @@ class WaGatewayClient
     {
         return (string) NotificationSetting::getValue(
             'wa_gateway_webhook_secret',
-            config('services.wa_gateway.webhook_secret', 'mendunia-gateway-secret')
+            config('services.wa_gateway.webhook_secret', '')
         );
     }
 

@@ -330,15 +330,27 @@ class SiswaDashboardController extends Controller
             ->orderBy('created_at', 'desc')
             ->first();
 
+        // KEAMANAN: ID kandidat di Sistem Penempatan TIDAK diambil dari klien
+        // (siswa bisa mengganti angkanya lalu menimpa data kandidat lain).
+        // Pakai ID yang tersimpan di formulir milik user ini; bila belum ada,
+        // cari kandidat yang email-nya sama persis dengan email akun user.
+        $existingForm = MatchingJobForm::where('user_id', $user->id)->first();
+        $ownPenempatanId = $existingForm?->penempatan_kandidat_id
+            ?: self::findOwnPenempatanId((string) $user->email);
+        $payload['penempatan_kandidat_id'] = $ownPenempatanId;
+
+        // Status hanya boleh draft/submitted; status progres tidak boleh diatur siswa.
+        $payload['status_formulir'] = ($payload['status_formulir'] ?? 'draft') === 'submitted' ? 'submitted' : 'draft';
+        $payload['status_progres'] = 'Pending';
+
         // 1. Teruskan ke Sistem Penempatan (proxy) untuk menjaga perilaku lama.
-        $proxy = new \App\Http\Controllers\PenempatanKandidatController();
-        $isUpdate = !empty($payload['penempatan_kandidat_id']);
+        $isUpdate = !empty($ownPenempatanId);
         $path = $isUpdate
-            ? "/api/integrasi/kandidat/{$payload['penempatan_kandidat_id']}"
+            ? '/api/integrasi/kandidat/' . rawurlencode((string) $ownPenempatanId)
             : '/api/integrasi/kandidat';
         $method = $isUpdate ? 'PUT' : 'POST';
 
-        $penempatanId = $isUpdate ? $payload['penempatan_kandidat_id'] : null;
+        $penempatanId = $isUpdate ? $ownPenempatanId : null;
         $proxyBody = null;
         $proxyError = null;
         try {
@@ -360,8 +372,10 @@ class SiswaDashboardController extends Controller
         // 2. Simpan salinan lokal (selalu, agar tampil di /data-kandidat).
         // Pertahankan data.dokumen (catatan file yg diupload) dari simpanan
         // sebelumnya agar simpan ulang tidak menghapus referensi file ijazah dll.
-        $existingForm = MatchingJobForm::where('user_id', $user->id)->first();
-        $existingDokumen = $existingForm ? ($existingForm->data['dokumen'] ?? []) : [];
+        // Dibaca ulang (bukan $existingForm di atas) karena berkas bisa saja baru
+        // selesai diunggah selama permintaan ke Sistem Penempatan berjalan.
+        $freshForm = MatchingJobForm::where('user_id', $user->id)->first();
+        $existingDokumen = $freshForm ? ($freshForm->data['dokumen'] ?? []) : [];
         $data = collect($payload)->except(['penempatan_kandidat_id'])->all();
         $data['dokumen'] = $existingDokumen;
         $form = MatchingJobForm::updateOrCreate(
@@ -539,8 +553,11 @@ class SiswaDashboardController extends Controller
             $folder = 'uploads/matching-job/' . ($form->pendaftar_id ?: 'u' . $user->id);
             $dir = public_path($folder);
             \Illuminate\Support\Facades\File::ensureDirectoryExists($dir);
-            $safe = preg_replace('/[^a-zA-Z0-9._-]/', '_', $file->getClientOriginalName()) ?: 'file';
-            $filename = $jenis . '_' . time() . '_' . $safe;
+            // KEAMANAN: nama & ekstensi ditentukan server dari isi file (bukan nama dari klien),
+            // dan diberi bagian acak agar URL dokumen pribadi (KTP, KK) tidak mudah ditebak.
+            $allowedExt = $isVideo ? ['mp4', 'mov', 'webm'] : ['pdf', 'jpg', 'jpeg', 'png', 'webp'];
+            $ext = in_array($file->extension(), $allowedExt, true) ? $file->extension() : 'bin';
+            $filename = $jenis . '_' . time() . '_' . bin2hex(random_bytes(8)) . '.' . $ext;
             \Illuminate\Support\Facades\File::copy($file->getRealPath(), $dir . '/' . $filename);
             $path = $folder . '/' . $filename;
 
@@ -599,15 +616,114 @@ class SiswaDashboardController extends Controller
         ]);
     }
 
+    /**
+     * Cari ID kandidat di Sistem Penempatan milik user ini, berdasarkan email akun
+     * (dicocokkan persis di server, bukan dari input klien). Null bila tidak ada.
+     */
+    private static function findOwnPenempatanId(string $email): ?int
+    {
+        $email = mb_strtolower(trim($email));
+        if ($email === '') return null;
+        try {
+            $res = Http::timeout(15)
+                ->withHeaders(['x-api-key' => (string) config('services.penempatan.api_key')])
+                ->get(rtrim((string) config('services.penempatan.base_url'), '/') . '/api/integrasi/kandidat', [
+                    'search' => $email,
+                    'limit' => 20,
+                ]);
+            foreach (($res->json('data') ?? []) as $k) {
+                $kEmail = mb_strtolower(trim((string) ($k['email_kontak'] ?? $k['email'] ?? '')));
+                if ($kEmail === $email && !empty($k['id'])) {
+                    return (int) $k['id'];
+                }
+            }
+        } catch (\Throwable $e) {
+            Log::warning('findOwnPenempatanId gagal: ' . $e->getMessage());
+        }
+        return null;
+    }
+
     /** Aturan validasi Data Diri (batas mengikuti panjang kolom di database). */
     private static function dataDiriRules(): array
     {
         $money = ['nullable', 'numeric', 'min:0', 'max:99999999999999'];
+        $text = ['nullable', 'string', 'max:2000'];
+        $short = ['nullable', 'string', 'max:255'];
+        $bool = ['nullable', 'boolean'];
+        $phone = ['nullable', 'string', 'max:30', 'regex:/^[0-9+()\s-]{8,30}$/'];
+        $year = ['nullable', 'integer', 'min:1950', 'max:2100'];
 
         return [
+            'status_formulir' => ['nullable', 'in:draft,submitted'],
             'nama_romaji' => ['nullable', 'string', 'max:255'],
             'nama_katakana' => ['nullable', 'string', 'max:255'],
-            'nik' => ['nullable', 'string', 'max:32'],
+            'nik' => ['nullable', 'string', 'regex:/^\d{16}$/'],
+            'cabang_sim_nama' => $short,
+            'nama_cabang' => $short,
+            'cabang_id' => ['nullable', 'integer'],
+            'alamat_lengkap' => ['nullable', 'string', 'max:1000'],
+            'pendidikan_terakhir' => ['nullable', 'string', 'max:100'],
+            'sim_dimiliki' => ['nullable', 'string', 'max:50'],
+            'kondisi_kesehatan' => ['nullable', 'string', 'max:50'],
+            'catatan_kesehatan' => $text,
+            'penglihatan_kanan' => ['nullable', 'string', 'max:50'],
+            'penglihatan_kiri' => ['nullable', 'string', 'max:50'],
+            'jenis_buta_warna' => ['nullable', 'string', 'max:20'],
+            'riwayat_penyakit' => $text,
+            'lama_belajar_jepang' => ['nullable', 'string', 'max:50'],
+            'level_bahasa_jepang' => ['nullable', 'string', 'max:30'],
+            'id_prometric' => ['nullable', 'string', 'max:100'],
+            'password_prometric' => ['nullable', 'string', 'max:100'],
+            'hubungan_keluarga_jepang' => $short,
+            'status_kerabat_jepang' => $short,
+            'kontak_keluarga_jepang' => $short,
+            'detail_kenalan' => $text,
+            'tujuan_ke_jepang' => $text,
+            'alasan_ke_jepang' => $text,
+            'cita_cita_setelah_jepang' => $text,
+            'kelebihan_diri' => $text,
+            'kekurangan_diri' => $text,
+            'hobi' => $text,
+            'keahlian' => $text,
+            'promosi_diri' => $text,
+            'catatan_tambahan' => $text,
+            'lama_tinggal_jepang' => ['nullable', 'string', 'max:30'],
+            'lama_kerja_perusahaan' => ['nullable', 'string', 'max:30'],
+            'rencana_pulang' => ['nullable', 'string', 'max:30'],
+            'sumber_biaya' => ['nullable', 'string', 'max:50'],
+            'biaya_disiapkan' => ['nullable', 'string', 'max:50'],
+            'sudah_vaksin' => $bool, 'berkacamata' => $bool, 'lensa_kontak' => $bool, 'buta_warna' => $bool,
+            'bertato' => $bool, 'merokok' => $bool, 'minum_alkohol' => $bool, 'pernah_ke_jepang' => $bool,
+            'keluarga_di_jepang' => $bool, 'kenalan_di_jepang' => $bool, 'bersedia_shift' => $bool,
+            'bersedia_lembur' => $bool, 'bersedia_hari_libur' => $bool,
+            'pendidikan.*.jenjang' => ['nullable', 'string', 'max:30'],
+            'pendidikan.*.nama_sekolah' => $short,
+            'pendidikan.*.jurusan' => $short,
+            'pendidikan.*.bulan_masuk' => ['nullable', 'string', 'max:20'],
+            'pendidikan.*.bulan_lulus' => ['nullable', 'string', 'max:20'],
+            'pendidikan.*.tahun_masuk' => $year,
+            'pendidikan.*.tahun_lulus' => $year,
+            'pengalaman.*.nama_perusahaan' => $short,
+            'pengalaman.*.alamat_perusahaan' => $short,
+            'pengalaman.*.posisi' => $short,
+            'pengalaman.*.bulan_masuk' => ['nullable', 'string', 'max:20'],
+            'pengalaman.*.bulan_keluar' => ['nullable', 'string', 'max:20'],
+            'pengalaman.*.tahun_masuk' => $year,
+            'pengalaman.*.tahun_keluar' => $year,
+            'pengalaman.*.masih_bekerja' => $bool,
+            'pengalaman.*.deskripsi_pekerjaan' => $text,
+            'pengalaman.*.alasan_keluar' => $text,
+            'keluarga.*.hubungan' => ['nullable', 'string', 'max:30'],
+            'keluarga.*.nama' => $short,
+            'keluarga.*.usia' => ['nullable', 'integer', 'min:0', 'max:120'],
+            'keluarga.*.pekerjaan' => $short,
+            'keluarga.*.penghasilan' => ['nullable', 'string', 'max:100'],
+            'keahlian_dimiliki' => ['nullable', 'array', 'max:3'],
+            'keahlian_dimiliki.*.keahlian' => ['nullable', 'string', 'max:100'],
+            'keahlian_dimiliki.*.tingkat' => ['nullable', 'string', 'max:30'],
+            'keahlian_dimiliki.*.lama_pengalaman' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'keahlian_dimiliki.*.deskripsi' => $text,
+            'sertifikat_ssw.*' => ['nullable', 'string', 'max:100'],
             'email' => ['nullable', 'email', 'max:255'],
             'email_kontak' => ['nullable', 'email', 'max:255'],
             'tempat_lahir' => ['nullable', 'string', 'max:255'],
@@ -623,9 +739,9 @@ class SiswaDashboardController extends Controller
             'ukuran_baju' => ['nullable', 'string', 'max:10'],
             'lingkar_pinggang' => ['nullable', 'numeric', 'min:0', 'max:500'],
             'panjang_telapak_kaki' => ['nullable', 'numeric', 'min:0', 'max:100'],
-            'nomor_hp' => ['nullable', 'string', 'max:30'],
+            'nomor_hp' => $phone,
             'kontak_ortu_nama' => ['nullable', 'string', 'max:100'],
-            'kontak_ortu_hp' => ['nullable', 'string', 'max:30'],
+            'kontak_ortu_hp' => $phone,
             'alamat_provinsi' => ['nullable', 'string', 'max:100'],
             'alamat_kabupaten' => ['nullable', 'string', 'max:100'],
             'alamat_kecamatan' => ['nullable', 'string', 'max:100'],
@@ -677,6 +793,21 @@ class SiswaDashboardController extends Controller
             'pengalaman' => 'Pengalaman Kerja',
             'keluarga' => 'Data Keluarga',
             'sertifikat_ssw' => 'Sertifikat SSW',
+            'alamat_lengkap' => 'Alamat Lengkap',
+            'riwayat_penyakit' => 'Riwayat Penyakit',
+            'pendidikan.*.nama_sekolah' => 'Nama Sekolah',
+            'pendidikan.*.tahun_masuk' => 'Tahun Masuk',
+            'pendidikan.*.tahun_lulus' => 'Tahun Lulus',
+            'pengalaman.*.nama_perusahaan' => 'Nama Perusahaan',
+            'pengalaman.*.posisi' => 'Posisi',
+            'pengalaman.*.tahun_masuk' => 'Tahun Masuk',
+            'pengalaman.*.tahun_keluar' => 'Tahun Keluar',
+            'keluarga.*.nama' => 'Nama Anggota Keluarga',
+            'keluarga.*.usia' => 'Usia Anggota Keluarga',
+            'keluarga.*.pekerjaan' => 'Pekerjaan Anggota Keluarga',
+            'keahlian_dimiliki' => 'Keahlian',
+            'keahlian_dimiliki.*.lama_pengalaman' => 'Lama Pengalaman',
+            'keahlian_dimiliki.*.deskripsi' => 'Deskripsi Keahlian',
         ];
     }
 
@@ -695,6 +826,11 @@ class SiswaDashboardController extends Controller
             'before_or_equal' => ':attribute tidak boleh melewati hari ini.',
             'after' => ':attribute terlalu lama, periksa kembali tahunnya.',
             'array' => ':attribute formatnya tidak valid.',
+            'max.array' => ':attribute maksimal :max pilihan.',
+            'boolean' => ':attribute harus dipilih Ya atau Tidak.',
+            'in' => 'Pilihan :attribute tidak valid.',
+            'nik.regex' => 'NIK harus 16 digit angka.',
+            'regex' => 'Format :attribute tidak valid.',
         ];
     }
 
