@@ -58,7 +58,8 @@ const OPT = {
   lamaTinggalJepang: ['2-3 tahun', '3-5 tahun'],
   lamaKerjaPerusahaan: ['1-2 tahun', '2-3 tahun', '3-5 tahun'],
   rencanaPulang: ['1-2 kali', '3-4 kali', 'Lainnya'],
-  sumberBiaya: ['Dana Pribadi', 'Dana Talang'],
+  // Nilai harus sama persis dengan ENUM kolom sumber_biaya di Sistem Penempatan.
+  sumberBiaya: ['Dana Pribadi', 'Dana Talang LPK'],
   biayaDisiapkan: ['5-10 Juta', '10-20 Juta', '20-30 Juta', '40-50 Juta', 'Lainnya'],
 }
 
@@ -1583,7 +1584,7 @@ export default function MatchingJobForm({ adminKandidatId, onClose }: { adminKan
         lamaTinggalJepang: v.lama_tinggal_jepang || '',
         lamaKerjaPerusahaan: v.lama_kerja_perusahaan || '',
         rencanaPulang: v.rencana_pulang || '',
-        sumberBiaya: v.sumber_biaya || '',
+        sumberBiaya: v.sumber_biaya === 'Dana Talang' ? 'Dana Talang LPK' : (v.sumber_biaya || ''),
         biayaDisiapkan: v.biaya_disiapkan || '',
       }))
 

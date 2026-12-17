@@ -305,6 +305,13 @@ class SiswaDashboardController extends Controller
             return response()->json(['success' => false, 'message' => 'Tidak diizinkan.'], 403);
         }
 
+        // Samakan nilai pilihan dengan ENUM di Sistem Penempatan. Nilai lama
+        // 'Dana Talang' (masih bisa terkirim dari draf tersimpan di browser)
+        // ditolak kolom ENUM('Dana Pribadi','Dana Talang LPK') -> 500 "Server error".
+        if (($payload['sumber_biaya'] ?? null) === 'Dana Talang') {
+            $payload['sumber_biaya'] = 'Dana Talang LPK';
+        }
+
         // Validasi per-field sebelum menyentuh database / Sistem Penempatan, supaya
         // input yang tidak sesuai dijawab 422 dengan nama field yang jelas
         // (bukan 500 "Server Error" akibat batas panjang/tipe kolom).
@@ -690,8 +697,9 @@ class SiswaDashboardController extends Controller
             'lama_tinggal_jepang' => ['nullable', 'string', 'max:30'],
             'lama_kerja_perusahaan' => ['nullable', 'string', 'max:30'],
             'rencana_pulang' => ['nullable', 'string', 'max:30'],
-            'sumber_biaya' => ['nullable', 'string', 'max:50'],
-            'biaya_disiapkan' => ['nullable', 'string', 'max:50'],
+            // Harus cocok dengan ENUM di Sistem Penempatan agar tidak 500 di sana.
+            'sumber_biaya' => ['nullable', 'in:Dana Pribadi,Dana Talang LPK'],
+            'biaya_disiapkan' => ['nullable', 'in:5-10 Juta,10-20 Juta,20-30 Juta,40-50 Juta,Lainnya'],
             'sudah_vaksin' => $bool, 'berkacamata' => $bool, 'lensa_kontak' => $bool, 'buta_warna' => $bool,
             'bertato' => $bool, 'merokok' => $bool, 'minum_alkohol' => $bool, 'pernah_ke_jepang' => $bool,
             'keluarga_di_jepang' => $bool, 'kenalan_di_jepang' => $bool, 'bersedia_shift' => $bool,
@@ -789,6 +797,8 @@ class SiswaDashboardController extends Controller
             'level_jft' => 'Level JFT',
             'penghasilan_keluarga' => 'Penghasilan Keluarga',
             'rencana_pengiriman_uang' => 'Rencana Pengiriman Uang',
+            'sumber_biaya' => 'Sumber Biaya Keberangkatan',
+            'biaya_disiapkan' => 'Biaya yang Disiapkan',
             'pendidikan' => 'Pendidikan',
             'pengalaman' => 'Pengalaman Kerja',
             'keluarga' => 'Data Keluarga',
