@@ -1863,6 +1863,14 @@ class PendaftaranController extends Controller
         $totalBiaya = $totalBiaya ?: ($pendaftar->product?->harga ?? 0);
         $tagihan = $totalBiaya - ($pendaftar->diskon ?? 0);
 
+        // Patokan = nominal yang tampil di tagihan; riwayat disamakan dulu agar nilai lama tidak ikut terjumlah
+        $sudahDibayar = (int) PembayaranItem::where('pendaftar_id', $pendaftar->id)
+            ->where('kategori_id', $request->kategori_id)
+            ->value('jumlah');
+        $totalPerKategori = $sudahDibayar + (int) $request->jumlah;
+
+        Pembayaran::samakanRiwayat($pendaftar->id, (int) $request->kategori_id, $sudahDibayar);
+
         Pembayaran::create([
             'pendaftar_id' => $pendaftar->id,
             'jumlah' => $request->jumlah,
@@ -1870,12 +1878,6 @@ class PendaftaranController extends Controller
             'bukti_pembayaran' => 'manual',
             'status' => 'verified',
         ]);
-
-        // Update PembayaranItem — SUM total verified per kategori
-        $totalPerKategori = Pembayaran::where('pendaftar_id', $pendaftar->id)
-            ->where('status', 'verified')
-            ->where('kategori_id', $request->kategori_id)
-            ->sum('jumlah');
 
         $existingPi = PembayaranItem::where('pendaftar_id', $pendaftar->id)
             ->where('kategori_id', $request->kategori_id)

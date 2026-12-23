@@ -1315,18 +1315,26 @@ export default function Tagihan() {
                     try {
                       const changed = modalBayar.items.filter((item, i) => {
                         const orig = modalBayar.originalItems[i]
-                        return item.dibayar > 0 && item.dibayar !== orig?.dibayar
+                        return item.dibayar !== orig?.dibayar
                       })
                       if (changed.length === 0) {
                         setModalBayar(null)
                         setSaving(false)
                         return
                       }
+                      // Kolom berisi TOTAL dibayar: tambahan dicatat sebesar selisihnya, pengurangan/hapus menimpa nilainya
                       for (const item of changed) {
-                        await pendaftarApi.bayarManual(modalBayar.pendaftar.id, {
-                          jumlah: item.dibayar,
-                          kategori_id: item.kategori_id,
-                        })
+                        const sebelum = modalBayar.originalItems.find(o => o.kategori_id === item.kategori_id)?.dibayar || 0
+                        if (item.dibayar > sebelum) {
+                          await pendaftarApi.bayarManual(modalBayar.pendaftar.id, {
+                            jumlah: item.dibayar - sebelum,
+                            kategori_id: item.kategori_id,
+                          })
+                        } else {
+                          await api.post(`/pembayaran-item/${modalBayar.pendaftar.id}`, {
+                            items: [{ kategori_id: item.kategori_id, jumlah: item.dibayar }],
+                          })
+                        }
                       }
                       await fetchGroups()
                       setModalBayar(null)

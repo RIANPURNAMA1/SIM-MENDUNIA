@@ -7,6 +7,7 @@ use App\Models\BatchBiaya;
 use App\Models\BatchKategoriDeadline;
 use App\Models\BiayaKategori;
 use App\Models\PaymentSetting;
+use App\Models\Pembayaran;
 use App\Models\PembayaranItem;
 use App\Models\Pendaftar;
 use Illuminate\Http\Request;
@@ -317,6 +318,8 @@ class BiayaController extends Controller
                     'total_transfer' => $totalTransfer,
                 ]
             );
+
+            Pembayaran::samakanRiwayat((int) $pendaftarId, (int) $item['kategori_id'], $jumlah);
         }
 
         return response()->json([
@@ -363,6 +366,7 @@ class BiayaController extends Controller
                         'total_transfer' => $totalTransfer,
                     ]
                 );
+                Pembayaran::samakanRiwayat((int) $pendaftarId, (int) $k->id, (int) $biaya);
                 $saved++;
             }
         }
@@ -382,6 +386,16 @@ class BiayaController extends Controller
 
     public function setBatalLunas($pendaftarId)
     {
+        $kategoriIds = Pembayaran::where('pendaftar_id', $pendaftarId)
+            ->where('status', 'verified')
+            ->whereNotNull('kategori_id')
+            ->distinct()
+            ->pluck('kategori_id');
+
+        foreach ($kategoriIds as $kategoriId) {
+            Pembayaran::samakanRiwayat((int) $pendaftarId, (int) $kategoriId, 0);
+        }
+
         PembayaranItem::where('pendaftar_id', $pendaftarId)->delete();
 
         return response()->json([
