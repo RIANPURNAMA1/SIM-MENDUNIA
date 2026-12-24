@@ -766,17 +766,15 @@ class AbsensiController extends Controller
             ->first();
         if ($absenKemarin) {
             $shiftKemarin = $siswa->shift;
-            $batasKemarin = null;
+            // Jam di DB tidak menyimpan tanggal, jadi pasangkan dengan tanggal absensi kemarin
+            $jamMasukKemarin = Carbon::parse($absenKemarin->jam_masuk)->setDateFrom($absenKemarin->tanggal);
             if ($shiftKemarin && $shiftKemarin->jam_pulang) {
-                $jamPulangKemarin = Carbon::parse($shiftKemarin->jam_pulang);
-                $jamMasukKemarin = Carbon::parse($absenKemarin->jam_masuk);
+                $jamPulangKemarin = Carbon::parse($shiftKemarin->jam_pulang)->setDateFrom($absenKemarin->tanggal);
                 if ($jamPulangKemarin->lt($jamMasukKemarin)) {
                     $jamPulangKemarin->addDay();
                 }
                 $batasKemarin = $jamPulangKemarin->copy()->addHours(7);
             } else {
-                $jamMasukKemarin = Carbon::parse($absenKemarin->jam_masuk);
-                $jamMasukKemarin->setDate($absenKemarin->tanggal);
                 $batasKemarin = $jamMasukKemarin->copy()->addHours(7);
             }
             if ($now->gt($batasKemarin)) {
