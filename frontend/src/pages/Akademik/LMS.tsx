@@ -592,6 +592,11 @@ export default function LMS() {
   const [lessons, setLessons] = useState<Lesson[]>([])
   const [courseMateris, setCourseMateris] = useState<LessonMateri[]>([])
   const [openMateriId, setOpenMateriId] = useState<number | null>(null)
+  const [courseLoad, setCourseLoad] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [quizError, setQuizError] = useState(false)
+  // Kursus yang sedang dibuka: jawaban API yang telat dari kursus lain diabaikan.
+  const openCourseIdRef = useRef<number | null>(null)
+  const lastCourseFetchRef = useRef(0)
   const [completedLessonIds, setCompletedLessonIds] = useState<number[]>([])
   const [selectedLesson, setSelectedLesson] = useState<Lesson | null>(null)
   const [lessonDetail, setLessonDetail] = useState<{ completed: boolean; completed_at: string | null; progress: LessonProgress | null; slides?: { id: number; file_name: string; url: string }[]; quizzes?: CourseQuiz[]; recap?: { id: number; file_name: string | null; file_size: number | null; kind: string | null; description: string | null; url: string | null } | null; materis?: LessonMateri[] } | null>(null)
@@ -647,6 +652,7 @@ export default function LMS() {
   useEffect(() => {
     setSertifikatData(null)
     if (!courseId) {
+      openCourseIdRef.current = null
       setSelectedCourse(null)
       setLessons([])
       setCompletedLessonIds([])
@@ -665,6 +671,8 @@ export default function LMS() {
       setView('quiz-detail')
     } else if (lessonId) {
       setView('lesson')
+    } else {
+      setView('course-detail')
     }
   }, [courseId, courses, loadedCourseId, selectedCourse, location.pathname, lessonId])
 
@@ -675,17 +683,81 @@ export default function LMS() {
     }).catch(() => setAssignments([])).finally(() => setAssignLoading(false))
   }
 
-  const loadCourseQuizzes = (courseId: number) => {
-    setQuizLoading(true)
+  const loadCourseQuizzes = (courseId: number, quiet = false) => {
+    if (!quiet) setQuizLoading(true)
     quizApi.pakets().then(res => {
+      if (openCourseIdRef.current !== courseId) return
+      setQuizError(false)
       const all = (res.data.pakets || []) as CourseQuiz[]
       // Jangan tampilkan paket yang belum punya soal (questions_count 0) ke kandidat.
       setCourseQuizzes(all.filter(p => (
         (p.course_id === courseId || (p.courses ?? []).some(c => c.id === courseId))
         && (Number(p.questions_count) || 0) > 0
       )))
-    }).catch(() => setCourseQuizzes([])).finally(() => setQuizLoading(false))
+    }).catch(() => {
+      if (openCourseIdRef.current === courseId && !quiet) setQuizError(true)
+    }).finally(() => {
+      if (openCourseIdRef.current === courseId) setQuizLoading(false)
+    })
   }
+
+  /**
+   * Memuat isi kursus. quiet = penyegaran di belakang layar: tampilan yang
+   * sudah ada dipertahankan, dan kegagalannya tidak perlu diumumkan.
+   */
+  const loadCourseDetail = (course: Course, quiet = false) => {
+    if (!quiet) setCourseLoad('loading')
+    lastCourseFetchRef.current = Date.now()
+    const cachedPassword = course.has_password ? localStorage.getItem(passwordCourseKey(course.id)) || undefined : undefined
+    lmsApi.courseDetail(course.id, cachedPassword).then(res => {
+      if (openCourseIdRef.current !== course.id) return
+      const materis: LessonMateri[] = res.data.materis || []
+      setLessons(res.data.course?.lessons || [])
+      setCourseMateris(materis)
+      setCompletedLessonIds(res.data.completed_lesson_ids || [])
+      setLessonProgressMap(res.data.lesson_progress || {})
+      setLessonAtt(res.data.lesson_attendance || {})
+      setCourseLoad('ready')
+      // Hanya satu materi: langsung dibuka supaya tidak perlu diketuk lagi.
+      if (!quiet && materis.length === 1) setOpenMateriId(materis[0].id)
+    }).catch(err => {
+      if (openCourseIdRef.current !== course.id) return
+      if (course.has_password && err?.response?.status === 403) {
+        localStorage.removeItem(passwordCourseKey(course.id))
+        navigate('/siswa-dashboard/lms')
+        Swal.fire({
+          icon: 'error',
+          title: 'Password Kursus Salah',
+          text: 'Password yang dimasukkan tidak sesuai. Coba lagi dengan password yang benar.',
+          confirmButtonColor: '#0E6187',
+          confirmButtonText: 'OK'
+        })
+        return
+      }
+      if (!quiet) setCourseLoad('error')
+    })
+  }
+
+  // Materi atau paket yang baru ditambahkan admin ikut muncul saat kandidat
+  // kembali ke halaman ini, tanpa harus refresh.
+  useEffect(() => {
+    if (view !== 'course-detail' || !selectedCourse) return
+    const segarkan = () => {
+      if (document.visibilityState !== 'visible') return
+      if (Date.now() - lastCourseFetchRef.current < 15000) return
+      loadCourseDetail(selectedCourse, courseLoad === 'ready')
+      loadCourseQuizzes(selectedCourse.id, !quizError)
+    }
+    document.addEventListener('visibilitychange', segarkan)
+    window.addEventListener('focus', segarkan)
+    window.addEventListener('online', segarkan)
+    return () => {
+      document.removeEventListener('visibilitychange', segarkan)
+      window.removeEventListener('focus', segarkan)
+      window.removeEventListener('online', segarkan)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, selectedCourse, courseLoad, quizError])
 
   const loadReviewAttempt = (attemptId: number) => {
     setReviewSelectedAttempt(attemptId)
@@ -788,36 +860,19 @@ export default function LMS() {
       return
     }
     const doOpen = () => {
+      openCourseIdRef.current = course.id
       setSelectedCourse(course)
       setSelectedLesson(null)
       setLessonDetail(null)
       setView('course-detail')
       setLoadedCourseId(course.id)
+      setLessons([])
       setCourseMateris([])
+      setCourseQuizzes([])
       setOpenMateriId(null)
       loadAssignmentsForCourse(course.id)
       loadCourseQuizzes(course.id)
-      const cachedPassword = course.has_password ? localStorage.getItem(passwordCourseKey(course.id)) || undefined : undefined
-      lmsApi.courseDetail(course.id, cachedPassword).then(res => {
-        setLessons(res.data.course?.lessons || [])
-        setCourseMateris(res.data.materis || [])
-        setCompletedLessonIds(res.data.completed_lesson_ids || [])
-        setLessonProgressMap(res.data.lesson_progress || {})
-        setLessonAtt(res.data.lesson_attendance || {})
-      }).catch(() => {
-        if (course.has_password) {
-          localStorage.removeItem(passwordCourseKey(course.id))
-          setSelectedCourse(null)
-          setView('courses')
-          Swal.fire({
-            icon: 'error',
-            title: 'Password Kursus Salah',
-            text: 'Password yang dimasukkan tidak sesuai. Coba lagi dengan password yang benar.',
-            confirmButtonColor: '#0E6187',
-            confirmButtonText: 'OK'
-          })
-        }
-      })
+      loadCourseDetail(course)
     }
     if (course.has_password && !localStorage.getItem(passwordCourseKey(course.id))) {
       Swal.fire({
@@ -834,6 +889,8 @@ export default function LMS() {
         if (result.isConfirmed && result.value) {
           localStorage.setItem(passwordCourseKey(course.id), String(result.value))
           doOpen()
+        } else {
+          navigate('/siswa-dashboard/lms')
         }
       })
     } else {
@@ -852,7 +909,8 @@ export default function LMS() {
       })
       return
     }
-    openCourse(course)
+    // Kursus dibuka oleh efek yang mengikuti URL. Memanggil openCourse di sini
+    // juga membuat data dimuat dua kali dan halaman sempat kosong.
     navigate(`/siswa-dashboard/lms/${course.id}`)
   }
 
@@ -992,26 +1050,14 @@ export default function LMS() {
     }
   }
 
+  // Tampilan mengikuti URL, jadi kembali cukup dengan pindah alamat.
   const goBack = () => {
-    if (view === 'lesson') {
-      setSelectedLesson(null)
-      setLessonDetail(null)
-      if (selectedCourse?.id) {
-        loadCourseQuizzes(selectedCourse.id)
-        setView('course-detail')
-        navigate(`/siswa-dashboard/lms/${selectedCourse.id}`)
-      }
-    } else if (view === 'quiz-detail') {
-      setView('course-detail')
-      if (selectedCourse?.id) navigate(`/siswa-dashboard/lms/${selectedCourse.id}`)
-    } else if (view === 'course-detail') {
-      setSelectedCourse(null)
-      setLessons([])
-      setCompletedLessonIds([])
-      setLoadedCourseId(null)
-      setView('courses')
+    if (view === 'course-detail' || !selectedCourse) {
       navigate('/siswa-dashboard/lms')
+      return
     }
+    if (view === 'lesson') loadCourseQuizzes(selectedCourse.id, true)
+    navigate(`/siswa-dashboard/lms/${selectedCourse.id}`)
   }
 
   const getProgressPercent = () => Math.round((completedLessonIds.length / Math.max(lessons.length, 1)) * 100)
@@ -1043,7 +1089,7 @@ export default function LMS() {
     if (q.locked) {
       return (
         <div key={q.id} className="bg-gray-50 rounded-2xl border border-dashed border-gray-300 overflow-hidden">
-          <div className="p-5">
+          <div className="p-4">
             <div className="flex items-start justify-between gap-3">
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
@@ -1051,30 +1097,30 @@ export default function LMS() {
                     <Lock size={16} className="text-gray-400" />
                   </div>
                   <div className="min-w-0">
-                    <p className="text-sm font-bold text-gray-500 truncate">{q.title}</p>
+                    <p className="text-[15px] font-bold text-gray-500 leading-snug">{q.title}</p>
                   </div>
                 </div>
               </div>
             </div>
 
             <div className="flex flex-wrap gap-2 mt-4">
-              <span className="flex items-center gap-1 text-[10px] font-medium px-2.5 py-1 rounded-full bg-gray-100 text-gray-400">
-                <FileQuestion size={11} /> {q.questions_count} Soal
+              <span className="flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded-full bg-gray-100 text-gray-400">
+                <FileQuestion size={12} /> {q.questions_count} Soal
               </span>
-              <span className="flex items-center gap-1 text-[10px] font-medium px-2.5 py-1 rounded-full bg-gray-100 text-gray-400">
-                <Clock size={11} /> {q.time_limit_minutes}m
+              <span className="flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded-full bg-gray-100 text-gray-400">
+                <Clock size={12} /> {q.time_limit_minutes} menit
               </span>
             </div>
 
             <div className="mt-4 flex items-start gap-2 bg-amber-50 rounded-xl p-3">
               <Lock size={13} className="text-amber-500 mt-0.5 shrink-0" />
-              <p className="text-[11px] font-semibold text-amber-700 leading-snug">
+              <p className="text-xs font-semibold text-amber-700 leading-snug">
                 Paket quiz ini terkunci. Hanya tersedia untuk batch & level yang diajar sensei terkait.
               </p>
             </div>
 
             <button disabled
-              className="mt-4 w-full flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-bold bg-gray-100 text-gray-400 cursor-not-allowed">
+              className="mt-4 w-full flex items-center justify-center gap-2 py-3 rounded-xl text-sm font-bold bg-gray-100 text-gray-400 cursor-not-allowed">
               <Lock size={13} /> Paket Terkunci
             </button>
           </div>
@@ -1084,7 +1130,7 @@ export default function LMS() {
     return (
       <div key={q.id} onClick={() => navigate(`/siswa-dashboard/quiz/${q.id}?course_id=${courseId}`)}
         className="bg-white rounded-2xl border border-gray-200 overflow-hidden cursor-pointer hover:border-[#0E6187]/40 transition-all">
-        <div className="p-5">
+        <div className="p-4">
           <div className="flex items-start justify-between gap-3">
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-2">
@@ -1094,7 +1140,7 @@ export default function LMS() {
                   {unlocked ? <ListChecks size={18} className="text-[#0E6187]" /> : <Lock size={16} className="text-gray-300" />}
                 </div>
                 <div className="min-w-0">
-                  <p className="text-sm font-bold text-gray-900 truncate">{q.title}</p>
+                  <p className="text-[15px] font-bold text-gray-900 leading-snug">{q.title}</p>
                 </div>
               </div>
             </div>
@@ -1108,17 +1154,19 @@ export default function LMS() {
           </div>
 
           <div className="flex flex-wrap gap-2 mt-4">
-            <span className="flex items-center gap-1 text-[10px] font-medium px-2.5 py-1 rounded-full bg-gray-50 text-gray-500">
-              <FileQuestion size={11} /> {q.questions_count} Soal
+            <span className="flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded-full bg-gray-50 text-gray-500">
+              <FileQuestion size={12} /> {q.questions_count} Soal
             </span>
-            <span className="flex items-center gap-1 text-[10px] font-medium px-2.5 py-1 rounded-full bg-gray-50 text-gray-500">
-              <Clock size={11} /> {q.time_limit_minutes}m
+            <span className="flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded-full bg-gray-50 text-gray-500">
+              <Clock size={12} /> {q.time_limit_minutes} menit
             </span>
-            <span className="flex items-center gap-1 text-[10px] font-medium px-2.5 py-1 rounded-full bg-gray-50 text-gray-500">
-              <Award size={11} /> Lulus {q.passing_score} poin
-            </span>
-            <span className="flex items-center gap-1 text-[10px] font-medium px-2.5 py-1 rounded-full bg-gray-50 text-gray-500">
-              <Play size={11} /> {q.max_attempts > 0 ? `${Math.max(0, q.max_attempts - (q.attempts_used || 0))} percobaan` : 'Tanpa batas'}
+            {q.passing_score > 0 && (
+              <span className="flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded-full bg-gray-50 text-gray-500">
+                <Award size={12} /> Nilai lulus {q.passing_score}
+              </span>
+            )}
+            <span className="flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded-full bg-gray-50 text-gray-500">
+              <Play size={12} /> {q.max_attempts > 0 ? `Sisa ${Math.max(0, q.max_attempts - (q.attempts_used || 0))}x percobaan` : 'Bebas mengulang'}
             </span>
           </div>
 
@@ -1130,7 +1178,7 @@ export default function LMS() {
 
           <button
             onClick={(e) => { e.stopPropagation(); navigate(`/siswa-dashboard/quiz/${q.id}?course_id=${courseId}`) }}
-            className={`mt-4 w-full flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-bold transition-all ${
+            className={`mt-4 w-full flex items-center justify-center gap-2 py-3 rounded-xl text-sm font-bold transition-all ${
               unlocked && !attemptsMaxed
                 ? 'bg-[#0E6187] text-white hover:bg-[#0E6187]/90 shadow-lg shadow-[#0E6187]/20'
                 : 'bg-gray-100 text-gray-400'
@@ -1145,7 +1193,7 @@ export default function LMS() {
               </>
             ) : (
               <>
-                <Play size={13} /> Kerjakan Quiz
+                <Play size={14} /> {q.attempts_used > 0 ? 'Kerjakan Lagi' : 'Mulai Kerjakan'}
               </>
             )}
           </button>
@@ -1153,8 +1201,8 @@ export default function LMS() {
           {unlocked && q.attempts_used > 0 && (
             <button
               onClick={(e) => { e.stopPropagation(); openReviewForPaket(q) }}
-              className="mt-2 w-full flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-bold bg-[#0E6187]/10 text-[#0E6187] hover:bg-[#0E6187]/15 transition-all">
-              <FileQuestion size={13} /> Review Hasil Quiz
+              className="mt-2 w-full flex items-center justify-center gap-2 py-3 rounded-xl text-sm font-bold bg-[#0E6187]/10 text-[#0E6187] hover:bg-[#0E6187]/15 transition-all">
+              <FileQuestion size={14} /> Lihat Hasil & Pembahasan
             </button>
           )}
 
@@ -1162,7 +1210,7 @@ export default function LMS() {
             <button
               onClick={(e) => { e.stopPropagation(); openSertifikat(q.sertifikat as Sertifikat) }}
               title={`Unduh sertifikat ${q.sertifikat.nomor}`}
-              className="mt-2 w-full flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-bold bg-amber-600 text-white hover:bg-amber-700 transition-all">
+              className="mt-2 w-full flex items-center justify-center gap-2 py-3 rounded-xl text-sm font-bold bg-amber-600 text-white hover:bg-amber-700 transition-all">
               <Download size={13} /> Unduh Sertifikat
             </button>
           )}
@@ -2213,6 +2261,27 @@ export default function LMS() {
     )
   }
 
+  const renderJudulBagian = (judul: string, keterangan: string, jumlah: string | null) => (
+    <div className="flex items-end justify-between gap-3 mb-3">
+      <div className="min-w-0">
+        <h2 className="text-base font-bold text-slate-900">{judul}</h2>
+        <p className="text-sm text-slate-500 mt-0.5">{keterangan}</p>
+      </div>
+      {jumlah && <span className="text-xs font-semibold text-slate-500 shrink-0 pb-0.5">{jumlah}</span>}
+    </div>
+  )
+
+  const renderGagalMuat = (judul: string, cobaLagi: () => void) => (
+    <div role="alert" className="bg-white rounded-2xl border border-slate-200 px-6 py-10 text-center">
+      <AlertTriangle size={28} className="text-amber-500 mx-auto mb-3" />
+      <p className="text-base font-bold text-slate-800">{judul}</p>
+      <p className="text-sm text-slate-500 mt-1">Periksa koneksi internetmu, lalu coba lagi.</p>
+      <button onClick={cobaLagi} className="mt-5 px-6 py-3 rounded-xl text-sm font-bold bg-[#0E6187] text-white hover:bg-[#0E6187]/90 transition-colors">
+        Coba Lagi
+      </button>
+    </div>
+  )
+
   // ==================== COURSE DETAIL VIEW ====================
   if (view === 'course-detail' && selectedCourse) {
     // Sebuah kursus menampilkan daftar pertemuan ("Daftar Pertemuan") bila ia memiliki
@@ -2223,7 +2292,9 @@ export default function LMS() {
     const progress = isQuizCourse ? courseQuizzes.filter(q => q.best_score !== null).length : completedLessonIds.length
     const total = isQuizCourse ? courseQuizzes.length : lessons.length
     const percent = Math.round((progress / Math.max(total, 1)) * 100)
-    const isComplete = percent === 100 && total > 0
+    const satuan = isQuizCourse ? 'paket soal' : 'pertemuan'
+    const memuat = courseLoad === 'loading' || (isQuizCourse && quizLoading)
+    const kosong = !memuat && courseLoad === 'ready' && !quizError && isQuizCourse && courseMateris.length === 0 && courseQuizzes.length === 0
 
     const sMulai = selectedCourse.tanggal_mulai ? new Date(selectedCourse.tanggal_mulai + 'T00:00:00') : null
     const sSelesai = selectedCourse.tanggal_selesai ? new Date(selectedCourse.tanggal_selesai + 'T00:00:00') : null
@@ -2242,18 +2313,18 @@ export default function LMS() {
 
     return (
       <>
-      <div className="min-h-screen bg-[#f2f4f8] pb-24 animate-fade-up">
+      <div className="min-h-screen bg-[#f2f4f8] pb-24">
         {/* Header */}
         <header className="bg-white sticky top-0 z-30 border-b border-slate-100 shadow-sm shadow-slate-200/40">
           <div className="max-w-lg mx-auto px-4 py-3">
             <div className="flex items-center gap-3">
-              <button onClick={goBack}
-                className="flex items-center justify-center w-9 h-9 rounded-md bg-slate-50 text-slate-600 hover:bg-slate-100 active:scale-95 transition-all shrink-0">
-                <ArrowLeft size={16} />
+              <button onClick={goBack} aria-label="Kembali ke daftar kursus"
+                className="flex items-center justify-center w-11 h-11 rounded-xl bg-slate-50 text-slate-600 hover:bg-slate-100 active:scale-95 transition-all shrink-0">
+                <ArrowLeft size={20} />
               </button>
               <div className="flex-1 min-w-0">
-                <h1 className="text-sm font-bold text-slate-900 truncate">{selectedCourse.title}</h1>
-                <p className="text-[10px] text-[#0E6187] font-medium truncate">
+                <h1 className="text-base font-bold text-slate-900 leading-snug line-clamp-2">{selectedCourse.title}</h1>
+                <p className="text-xs text-slate-500 font-medium truncate mt-0.5">
                   {[
                     formatBatch(selectedCourse.batch?.nama_batch),
                     selectedCourse.level && `Level ${selectedCourse.level}`,
@@ -2284,41 +2355,71 @@ export default function LMS() {
                   </div>
                 )}
               </div>
-              <div className="text-right shrink-0">
-                <p className="text-base font-black text-[#0E6187] leading-none">{percent}%</p>
-                <p className="text-[9px] font-medium text-slate-400 mt-1">{isComplete ? 'Selesai' : `${progress} dari ${total} selesai`}</p>
+            </div>
+            {!memuat && total > 0 && (
+              <div className="mt-3">
+                <div className="flex items-center justify-between text-xs font-semibold mb-1.5">
+                  <span className="text-slate-600">{progress === total ? `Semua ${satuan} selesai` : `${progress} dari ${total} ${satuan} selesai`}</span>
+                  <span className="text-[#0E6187]">{percent}%</span>
+                </div>
+                <div className="h-2 rounded-full bg-slate-100 overflow-hidden" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100} aria-label="Kemajuan belajar">
+                  <div className="h-full rounded-full bg-[#0E6187] transition-all duration-700" style={{ width: `${percent}%` }} />
+                </div>
               </div>
-            </div>
-            <div className="mt-3 h-1 rounded-full bg-slate-100 overflow-hidden">
-              <div className="h-full rounded-full bg-[#0E6187] transition-all duration-700" style={{ width: `${percent}%` }} />
-            </div>
+            )}
           </div>
         </header>
 
         {/* Content */}
-        <div className="max-w-lg mx-auto px-4 mt-4">
+        <div className="max-w-lg mx-auto px-4 mt-5 space-y-6">
+          {courseLoad === 'error' ? (
+            renderGagalMuat('Isi kursus belum bisa dimuat', () => { loadCourseDetail(selectedCourse); loadCourseQuizzes(selectedCourse.id) })
+          ) : courseLoad === 'loading' ? (
+            <div role="status" aria-label="Memuat isi kursus" className="space-y-3 animate-pulse">
+              <div className="h-5 w-40 rounded bg-slate-200" />
+              {[0, 1, 2].map(i => (
+                <div key={i} className="bg-white rounded-2xl border border-slate-200 p-4 flex items-center gap-3">
+                  <div className="w-11 h-11 rounded-xl bg-slate-100 shrink-0" />
+                  <div className="flex-1 space-y-2">
+                    <div className="h-4 w-3/5 rounded bg-slate-200" />
+                    <div className="h-3 w-2/5 rounded bg-slate-100" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : kosong ? (
+            <div className="bg-white rounded-2xl border border-slate-200 px-6 py-12 text-center">
+              <div className="w-14 h-14 rounded-2xl bg-slate-50 flex items-center justify-center mx-auto mb-3">
+                <BookOpen size={26} className="text-slate-300" />
+              </div>
+              <p className="text-base font-bold text-slate-700">Kursus ini belum ada isinya</p>
+              <p className="text-sm text-slate-500 mt-1">Materi dan soal akan muncul di sini setelah ditambahkan pengajar.</p>
+            </div>
+          ) : (
+          <>
           {/* Materi kursus dari bank materi */}
           {courseMateris.length > 0 && (
-            <div className="bg-white rounded-md border border-slate-200 overflow-hidden shadow-sm mb-4">
-              <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
-                <h3 className="text-xs font-bold text-slate-800 flex items-center gap-2">
-                  <BookOpen size={14} className="text-[#0E6187]" />
-                  Materi Kursus
-                </h3>
-                <span className="text-[10px] font-bold text-[#0E6187]">{courseMateris.length} materi</span>
-              </div>
-              <div className="divide-y divide-slate-100">
+            <section>
+              {renderJudulBagian('Pelajari Materi', 'Ketuk materi untuk menonton atau membacanya.', `${courseMateris.length} materi`)}
+              <div className="space-y-3">
                 {courseMateris.map(m => {
                   const open = openMateriId === m.id
+                  const jenis = [m.video_url && 'Video', m.content && 'Bacaan', m.file_path && 'File', m.slides?.length && 'Slide'].filter(Boolean).join(' · ')
                   return (
-                    <div key={m.id}>
+                    <div key={m.id} className={`bg-white rounded-2xl border overflow-hidden transition-colors ${open ? 'border-[#0E6187]/40' : 'border-slate-200'}`}>
                       <button onClick={() => setOpenMateriId(open ? null : m.id)} aria-expanded={open}
-                        className="w-full text-left flex items-center gap-3 px-4 py-3.5 hover:bg-slate-50 transition-colors">
-                        <div className="w-8 h-8 rounded-full bg-[#0E6187]/10 text-[#0E6187] flex items-center justify-center shrink-0">
-                          {m.video_url ? <Video size={14} /> : <FileText size={14} />}
+                        className="w-full text-left flex items-center gap-3 p-4 hover:bg-slate-50 transition-colors">
+                        <div className="w-11 h-11 rounded-xl bg-[#0E6187]/10 text-[#0E6187] flex items-center justify-center shrink-0">
+                          {m.video_url ? <Play size={20} /> : <FileText size={20} />}
                         </div>
-                        <p className="flex-1 min-w-0 text-[13px] font-semibold text-slate-800 truncate">{m.title}</p>
-                        <ChevronRight size={14} className={`text-slate-300 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
+                        <div className="flex-1 min-w-0">
+                          <p className="text-[15px] font-bold text-slate-800 leading-snug">{m.title}</p>
+                          {jenis && <p className="text-xs text-slate-500 mt-0.5">{jenis}</p>}
+                        </div>
+                        <span className="flex items-center gap-1 text-sm font-semibold text-[#0E6187] shrink-0">
+                          {open ? 'Tutup' : 'Buka'}
+                          <ChevronRight size={16} className={`transition-transform ${open ? '-rotate-90' : 'rotate-90'}`} />
+                        </span>
                       </button>
                       {/* Materi tingkat kursus tidak punya progres pertemuan, jadi heartbeat video diabaikan. */}
                       {open && <div className="px-4 pb-4">{renderMateriBody(m, null, () => {})}</div>}
@@ -2326,46 +2427,31 @@ export default function LMS() {
                   )
                 })}
               </div>
-            </div>
+            </section>
           )}
 
-          {/* Lessons Tab */}
-            {isQuizCourse ? (
-            <div className="bg-white rounded-md border border-slate-200 overflow-hidden shadow-sm">
-                <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
-                  <h3 className="text-xs font-bold text-slate-800 flex items-center gap-2">
-                    <ListChecks size={14} className="text-[#0E6187]" />
-                    Daftar Paket Soal
-                  </h3>
-                  <span className="text-[10px] font-bold text-[#0E6187]">{courseQuizzes.length} paket soal</span>
+          {isQuizCourse ? (
+            <section>
+              {renderJudulBagian('Kerjakan Soal', 'Uji pemahamanmu dengan latihan soal.', courseQuizzes.length > 0 ? `${courseQuizzes.length} paket` : null)}
+              {quizLoading ? (
+                <div role="status" className="bg-white rounded-2xl border border-slate-200 flex items-center justify-center gap-2 py-10 text-sm text-slate-500">
+                  <div className="w-4 h-4 rounded-full border-2 border-[#0E6187]/10 border-t-[#0E6187] animate-spin" /> Memuat paket soal...
                 </div>
-                <div className="p-4 space-y-3">
-                  {quizLoading ? (
-                    <div className="flex items-center justify-center gap-2 py-10 text-xs text-gray-400">
-                      <div className="w-4 h-4 rounded-full border-2 border-[#0E6187]/10 border-t-[#0E6187] animate-spin" /> Memuat paket soal...
-                    </div>
-                  ) : courseQuizzes.length === 0 ? (
-                    <div className="py-10 text-center">
-                      <div className="w-14 h-14 rounded-2xl bg-gray-50 flex items-center justify-center mx-auto mb-3">
-                        <ListChecks size={26} className="text-gray-300" />
-                      </div>
-                      <p className="text-sm font-semibold text-gray-500">Belum ada paket soal</p>
-                      <p className="text-xs text-gray-400 mt-1">Paket soal akan segera tersedia</p>
-                    </div>
-                  ) : (
-                    courseQuizzes.map(q => renderQuizCard(q))
-                  )}
+              ) : quizError ? (
+                renderGagalMuat('Paket soal belum bisa dimuat', () => loadCourseQuizzes(selectedCourse.id))
+              ) : courseQuizzes.length === 0 ? (
+                <div className="flex items-center gap-3 rounded-2xl border border-dashed border-slate-300 p-4">
+                  <ListChecks size={20} className="text-slate-400 shrink-0" />
+                  <p className="text-sm text-slate-500">Belum ada soal untuk kursus ini. Pelajari materinya dulu, ya.</p>
                 </div>
-            </div>
-            ) : (
-            <div className="bg-white rounded-md border border-slate-200 overflow-hidden shadow-sm">
-                <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
-                  <h3 className="text-xs font-bold text-slate-800 flex items-center gap-2">
-                    <BookOpen size={14} className="text-[#0E6187]" />
-                    Daftar Pertemuan
-                  </h3>
-                  <span className="text-[10px] font-bold text-[#0E6187]">{progress}/{total} selesai</span>
-                </div>
+              ) : (
+                <div className="space-y-3">{courseQuizzes.map(q => renderQuizCard(q))}</div>
+              )}
+            </section>
+          ) : (
+            <section>
+              {renderJudulBagian('Daftar Pertemuan', 'Ikuti pertemuan secara berurutan.', `${total} pertemuan`)}
+            <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
                 {lessons.length === 0 ? (
                   <div className="p-12 text-center">
                     <div className="w-14 h-14 rounded-full bg-slate-50 flex items-center justify-center mx-auto mb-4">
@@ -2382,11 +2468,11 @@ export default function LMS() {
                       const locked = !!att && !att.is_unlocked
                       return (
                         <button key={lesson.id}
-                          onClick={() => !locked && openLesson(lesson)}
-                          className={`w-full text-left flex items-center gap-3 px-4 py-3.5 transition-colors group ${
+                          onClick={() => openLesson(lesson)} disabled={locked}
+                          className={`w-full text-left flex items-center gap-3 px-4 py-4 transition-colors group ${
                             locked ? 'cursor-not-allowed' : 'hover:bg-slate-50'
                           }`}>
-                          <div className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-[11px] font-bold ${
+                          <div className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 text-sm font-bold ${
                             locked
                               ? 'bg-slate-100 text-slate-300'
                               : isCompleted
@@ -2398,39 +2484,39 @@ export default function LMS() {
                             {locked ? <Lock size={14} /> : isCompleted ? <CheckCircle size={15} /> : idx + 1}
                           </div>
                           <div className="flex-1 min-w-0">
-                            <p className={`text-[13px] font-semibold truncate ${locked ? 'text-slate-400' : 'text-slate-800'}`}>{lesson.title}</p>
+                            <p className={`text-[15px] font-semibold leading-snug ${locked ? 'text-slate-400' : 'text-slate-800'}`}>{lesson.title}</p>
                             {att?.date_label && (
-                              <p className={`text-[11px] mt-0.5 ${locked ? 'text-slate-300' : 'text-slate-400'}`}>
+                              <p className={`text-xs mt-0.5 ${locked ? 'text-slate-300' : 'text-slate-400'}`}>
                                 {att.day_label}, {att.date_label}
                               </p>
                             )}
                             <div className="flex items-center gap-2 mt-1">
                               {lesson.video_url && (
-                                <span className="flex items-center gap-1 text-[10px] font-medium text-slate-400">
-                                  <Video size={10} /> Video
+                                <span className="flex items-center gap-1 text-xs font-medium text-slate-400">
+                                  <Video size={12} /> Video
                                 </span>
                               )}
                               {lesson.content && (
-                                <span className="flex items-center gap-1 text-[10px] font-medium text-slate-400">
-                                  <FileText size={10} /> Materi
+                                <span className="flex items-center gap-1 text-xs font-medium text-slate-400">
+                                  <FileText size={12} /> Materi
                                 </span>
                               )}
                               {'file_name' in lesson && (lesson as any).file_name && (
-                                <span className="flex items-center gap-1 text-[10px] font-medium text-[#0E6187]">
-                                  <Download size={10} /> File
+                                <span className="flex items-center gap-1 text-xs font-medium text-[#0E6187]">
+                                  <Download size={12} /> File
                                 </span>
                               )}
                             </div>
                           </div>
                           <div className="shrink-0 flex items-center gap-1.5">
                             {locked ? (
-                              <span className="flex items-center gap-1 text-[10px] font-medium text-slate-400">
-                                <Lock size={10} /> Terkunci
+                              <span className="flex items-center gap-1 text-xs font-medium text-slate-400">
+                                <Lock size={12} /> Terkunci
                               </span>
                             ) : isCompleted ? (
-                              <span className="text-[10px] font-medium text-[#0E6187]">Selesai</span>
+                              <span className="text-xs font-medium text-[#0E6187]">Selesai</span>
                             ) : att?.is_current ? (
-                              <span className="rounded-full bg-[#0E6187]/10 px-2 py-0.5 text-[10px] font-bold text-[#0E6187]">Buka</span>
+                              <span className="rounded-full bg-[#0E6187]/10 px-2 py-0.5 text-xs font-bold text-[#0E6187]">Buka</span>
                             ) : null}
                             <ChevronRight size={14} className="text-slate-300" />
                           </div>
@@ -2440,10 +2526,10 @@ export default function LMS() {
                   </div>
                 )}
               </div>
-            )
-          }
-
-
+            </section>
+          )}
+          </>
+          )}
         </div>
       </div>
 
@@ -2455,11 +2541,11 @@ export default function LMS() {
         {renderReviewModal()}
 
       {/* ============ Bottom Nav Bar ============ */}
-      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 backdrop-blur animate-fade-in delay-300">
+      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 backdrop-blur">
         <div className="mx-auto grid max-w-lg grid-cols-5">
           {bottomNav.map(nav => {
             const Icon = nav.icon
-            const isActive = nav.to === location.pathname
+            const isActive = nav.to === '/siswa-dashboard/lms'
             return (
               <Link
                 key={nav.label}
