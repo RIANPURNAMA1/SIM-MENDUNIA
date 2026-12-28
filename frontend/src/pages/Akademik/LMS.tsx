@@ -10,6 +10,7 @@ import {
 import { lmsApi, quizApi, APP_URL } from '../../services/api'
 import { DEFAULT_COURSE_COVER } from '../../utils/courseCover'
 import { getYouTubeEmbedUrl } from '../../utils/youtube'
+import { adaIsiHtml } from '../../utils/quillHtml'
 import LessonSlidesViewer from '../../components/LessonSlidesViewer'
 import TrackedVideo from '../../components/TrackedVideo'
 import { fmtFileSize } from '../../components/LessonMediaFields'
@@ -1562,8 +1563,8 @@ export default function LMS() {
             onHeartbeat={onHeartbeat} />
         </div>
       )}
-      {m.content ? (
-        <div className="p-5">
+      {adaIsiHtml(m.content) ? (
+        <div className="px-1 pt-4">
           <div className="prose prose-sm max-w-none text-gray-600 leading-relaxed
             [&_img]:max-w-full [&_img]:rounded-xl [&_img]:my-4 [&_img]:shadow-sm
             [&_iframe]:w-full [&_iframe]:aspect-video [&_iframe]:rounded-xl
@@ -2404,7 +2405,7 @@ export default function LMS() {
               <div className="space-y-3">
                 {courseMateris.map(m => {
                   const open = openMateriId === m.id
-                  const jenis = [m.video_url && 'Video', m.content && 'Bacaan', m.file_path && 'File', m.slides?.length && 'Slide'].filter(Boolean).join(' · ')
+                  const jenis = [m.video_url && 'Video', adaIsiHtml(m.content) && 'Bacaan', m.file_path && 'File', m.slides?.length && 'Slide'].filter(Boolean).join(' · ')
                   return (
                     <div key={m.id} className={`bg-white rounded-2xl border overflow-hidden transition-colors ${open ? 'border-[#0E6187]/40' : 'border-slate-200'}`}>
                       <button onClick={() => setOpenMateriId(open ? null : m.id)} aria-expanded={open}

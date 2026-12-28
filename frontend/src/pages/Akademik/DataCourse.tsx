@@ -15,6 +15,7 @@ import CourseAccumulationModal from '../../components/CourseAccumulationModal'
 import TesFisikSection from '../../components/TesFisikSection'
 import { lmsAdminApi, adminCabangApi, jadwalLevelApi, adminQuizApi, cabangApi, APP_URL, quizReferenceApi } from '../../services/api'
 import { getYouTubeEmbedUrl } from '../../utils/youtube'
+import { adaIsiHtml } from '../../utils/quillHtml'
 import { isQuestionAudioFile, QUESTION_AUDIO_ACCEPT } from '../../utils/questionMedia'
 import CertificateCard, { type Sertifikat } from '../../components/quiz/CertificateCard'
 import AiImportEditor, { aiEditorHtmlToText, aiEditorHasContent } from '../../components/quiz/AiImportEditor'
@@ -2097,7 +2098,7 @@ export default function DataCourse() {
     return (
       <>
         {m.video_url && <span className={item}><Video size={10} /> Video</span>}
-        {m.content && <span className={item}><FileText size={10} /> Teks</span>}
+        {adaIsiHtml(m.content) && <span className={item}><FileText size={10} /> Teks</span>}
         {m.file_name && <span className={item}><FileText size={10} /> PDF</span>}
         {!!m.slides?.length && <span className={item}><ImageIcon size={10} /> {m.slides.length} slide</span>}
         <span className={`text-[10px] font-semibold ${m.status === 'aktif' ? 'text-[#137333]' : 'text-[#80868b]'}`}>
