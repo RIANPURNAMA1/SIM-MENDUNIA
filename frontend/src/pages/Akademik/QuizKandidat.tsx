@@ -430,6 +430,8 @@ export default function QuizKandidat() {
     const p = new URLSearchParams()
     if (ctxSource === 'tugas' && ctxSourceId) { p.set('source', 'tugas'); p.set('source_id', String(ctxSourceId)) }
     if (asalLesson) p.set('lesson', String(asalLesson))
+    const asalCourse = searchParams.get('course_id')
+    if (asalCourse) p.set('course_id', asalCourse)
     const qs = p.toString()
     return qs ? `?${qs}` : ''
   }
@@ -696,7 +698,7 @@ export default function QuizKandidat() {
   // Setelah ujian selesai, kandidat dikembalikan ke halaman materi asal,
   // bukan daftar paket, supaya bisa langsung lanjut ke materi berikutnya.
   const selesaiHasil = () => {
-    const courseId = detail?.paket.course_id || Number(searchParams.get('course_id')) || null
+    const courseId = Number(searchParams.get('course_id')) || detail?.paket.course_id || null
     const lid = asalLesson ?? (lessonId ? Number(lessonId) : null)
 
     stopTimers()
@@ -1054,7 +1056,7 @@ navigate(quizUrl(Number(detail?.paket.id ?? paketId ?? 0)))
 
   const openReview = (attemptId: number) => {
     const searchParams = new URLSearchParams(location.search)
-    const courseId = detail?.paket.course_id || searchParams.get('course_id') || ''
+    const courseId = searchParams.get('course_id') || detail?.paket.course_id || ''
     const lid = asalLesson ?? (lessonId ? Number(lessonId) : null)
     if (courseId && lid) {
       navigate(`/siswa-dashboard/lms/${courseId}/materi/${lid}/pembahasan/${detail?.paket.id}?attempt=${attemptId}`)

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Course;
 use App\Models\LmsMaterial;
 use App\Models\LmsMaterialSlide;
 use Illuminate\Http\Request;
@@ -21,7 +22,7 @@ class AdminMateriController extends Controller
 
     public function bank(Request $request)
     {
-        $query = LmsMaterial::with(['course:id,title', 'slides'])
+        $query = LmsMaterial::with(['course:id,title,kelas_sensei_id', 'courses:id,title', 'slides'])
             ->withCount('lessons');
 
         if ($request->has('course_id') && $request->filled('course_id')) {
@@ -44,6 +45,60 @@ class AdminMateriController extends Controller
             'materials' => $materials,
             'total' => $materials->count(),
         ]);
+    }
+
+    /** Materi yang terpasang di satu kursus. */
+    public function courseMateris($courseId)
+    {
+        $course = Course::findOrFail($courseId);
+
+        return response()->json([
+            'materials' => $course->materiKursus()
+                ->with(['course:id,title', 'slides'])
+                ->withCount('lessons')
+                ->get(),
+        ]);
+    }
+
+    public function attachCourse(Request $request, $courseId)
+    {
+        $course = Course::findOrFail($courseId);
+
+        $data = $request->validate([
+            'material_ids' => 'required|array|min:1',
+            'material_ids.*' => 'integer|exists:lms_materials,id',
+        ]);
+
+        $ids = array_values(array_unique(array_map('intval', $data['material_ids'])));
+        $existing = $course->materiKursus()->whereIn('id', $ids)->pluck('id')->all();
+        $newIds = array_values(array_diff($ids, $existing));
+
+        foreach (LmsMaterial::whereIn('id', $newIds)->get() as $material) {
+            $material->courses()->syncWithoutDetaching([$course->id]);
+        }
+
+        return response()->json([
+            'attached' => count($newIds),
+            'already_linked' => count($existing),
+            'course_id' => $course->id,
+        ]);
+    }
+
+    /**
+     * Lepas materi dari satu kursus saja. Materi di bank, tautannya di kursus
+     * lain, dan tautannya di pertemuan tidak berubah.
+     */
+    public function detachCourse($courseId, $materialId)
+    {
+        $course = Course::findOrFail($courseId);
+        $material = LmsMaterial::findOrFail($materialId);
+
+        $material->courses()->detach($course->id);
+        if ((int) $material->course_id === (int) $course->id) {
+            $material->update(['course_id' => null]);
+        }
+
+        return response()->json(['message' => 'Materi dilepas dari kursus']);
     }
 
     public function store(Request $request)

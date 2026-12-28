@@ -52,6 +52,12 @@ class LmsMaterial extends Model
         return $this->belongsTo(Course::class, 'course_id');
     }
 
+    /** Kursus yang memakai materi ini. Satu materi boleh dipakai di banyak kursus. */
+    public function courses()
+    {
+        return $this->belongsToMany(Course::class, 'lms_course_materials', 'lms_material_id', 'course_id')->withTimestamps();
+    }
+
     public function lessons()
     {
         return $this->belongsToMany(Lesson::class, 'lms_lesson_materials', 'lms_material_id', 'lesson_id');

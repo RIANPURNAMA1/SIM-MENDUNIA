@@ -335,6 +335,8 @@ class QuizController extends Controller
                 'cover_url' => $p->cover_url,
                 'course_id' => $p->course_id,
                 'course_title' => optional($p->course)->title,
+                // Paket bank bisa dipakai di banyak kursus, bukan hanya kursus asalnya.
+                'courses' => $p->courses->map(fn ($c) => ['id' => $c->id, 'title' => $c->title])->values(),
                 'batch_name' => optional($p->batch)->nama_batch,
                 'questions_count' => $p->questions_count,
                 'time_limit_minutes' => $p->time_limit_minutes,

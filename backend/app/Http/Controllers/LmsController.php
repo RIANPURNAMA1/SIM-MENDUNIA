@@ -106,6 +106,28 @@ class LmsController extends Controller
         ];
     }
 
+    /** Bentuk materi bank yang dikirim ke kandidat. */
+    private function materiPayload($m): array
+    {
+        return [
+            'id' => $m->id,
+            'title' => $m->title,
+            'content' => $m->content,
+            'video_url' => $m->video_url,
+            'file_path' => $m->file_path,
+            'file_name' => $m->file_name,
+            'file_type' => $m->file_type,
+            'file_size' => $m->file_size,
+            'file_url' => $m->file_url,
+            'slides' => $m->slides->map(fn ($s) => [
+                'id' => $s->id,
+                'file_path' => $s->file_path,
+                'file_name' => $s->file_name,
+                'url' => asset('storage/' . $s->file_path),
+            ]),
+        ];
+    }
+
     // ========== Student-facing ==========
 
     public function courses()
@@ -247,6 +269,8 @@ class LmsController extends Controller
 
         return response()->json([
             'course' => $course,
+            'materis' => $course->materiKursus()->aktif()->with('slides')->get()
+                ->map(fn ($m) => $this->materiPayload($m)),
             'completed_lesson_ids' => $completedLessonIds,
             'lesson_progress' => $lessonProgress,
             'lesson_attendance' => $lessonAttendance,
@@ -270,23 +294,7 @@ class LmsController extends Controller
             ->filter(fn ($m) => $m->status === 'aktif')
             ->load('slides')
             ->values()
-            ->map(fn ($m) => [
-                'id' => $m->id,
-                'title' => $m->title,
-                'content' => $m->content,
-                'video_url' => $m->video_url,
-                'file_path' => $m->file_path,
-                'file_name' => $m->file_name,
-                'file_type' => $m->file_type,
-                'file_size' => $m->file_size,
-                'file_url' => $m->file_url,
-                'slides' => $m->slides->map(fn ($s) => [
-                    'id' => $s->id,
-                    'file_path' => $s->file_path,
-                    'file_name' => $s->file_name,
-                    'url' => asset('storage/' . $s->file_path),
-                ]),
-            ]);
+            ->map(fn ($m) => $this->materiPayload($m));
 
         $recap = LessonRecap::where('lesson_id', $lesson->id)->first();
         $recapPayload = null;

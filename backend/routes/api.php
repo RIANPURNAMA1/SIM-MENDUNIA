@@ -662,6 +662,10 @@ Route::get('/guru/penilaian-rekap/{kelasId}', [GuruDashboardController::class, '
         Route::post('/materi-bank', [AdminMateriController::class, 'store']);
         Route::post('/materi-bank/{id}', [AdminMateriController::class, 'update']);
         Route::delete('/materi-bank/{id}', [AdminMateriController::class, 'destroy']);
+        // Materi bank yang dipasang di tingkat kursus
+        Route::get('/courses/{courseId}/materis', [AdminMateriController::class, 'courseMateris'])->middleware('role:HR,MANAGER,ADMIN,ADMIN_PUSAT,ADMIN_CABANG,MANAGER_CABANG');
+        Route::post('/courses/{courseId}/materis', [AdminMateriController::class, 'attachCourse'])->middleware('role:HR,MANAGER,ADMIN,ADMIN_PUSAT');
+        Route::delete('/courses/{courseId}/materis/{materialId}', [AdminMateriController::class, 'detachCourse'])->middleware('role:HR,MANAGER,ADMIN,ADMIN_PUSAT');
         // Welcome video setting (Manager / HR / Admin)
         Route::get('/welcome', [LmsController::class, 'welcome'])->middleware('role:MANAGER,HR,ADMIN');
         Route::post('/welcome-video', [LmsController::class, 'updateWelcomeVideo'])->middleware('role:MANAGER,HR,ADMIN');

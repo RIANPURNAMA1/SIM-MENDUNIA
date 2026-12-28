@@ -53,6 +53,27 @@ class Course extends Model
         return $this->hasMany(QuizPaket::class, 'course_id');
     }
 
+    /**
+     * Materi bank yang tampil di tingkat kursus: yang ditautkan lewat pivot,
+     * ditambah materi yang kolom "Tautan ke Kursus"-nya menunjuk ke kursus ini.
+     *
+     * course_id hanya dihitung untuk kursus manual. Pada kursus kelas sensei,
+     * materi dibuka per pertemuan sesuai kehadiran, jadi materi milik sensei
+     * tidak boleh ikut terbuka di tingkat kursus tanpa ditautkan langsung.
+     */
+    public function materiKursus()
+    {
+        return LmsMaterial::query()
+            ->where(function ($q) {
+                $q->whereHas('courses', fn ($c) => $c->where('lms_courses.id', $this->id));
+                if (!$this->kelas_sensei_id) {
+                    $q->orWhere('course_id', $this->id);
+                }
+            })
+            ->orderBy('sort')
+            ->orderBy('id');
+    }
+
     public function batch()
     {
         return $this->belongsTo(Batch::class);

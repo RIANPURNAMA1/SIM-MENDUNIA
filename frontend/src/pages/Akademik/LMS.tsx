@@ -590,6 +590,8 @@ export default function LMS() {
   const [view, setView] = useState<ViewType>('courses')
   const [selectedCourse, setSelectedCourse] = useState<Course | null>(null)
   const [lessons, setLessons] = useState<Lesson[]>([])
+  const [courseMateris, setCourseMateris] = useState<LessonMateri[]>([])
+  const [openMateriId, setOpenMateriId] = useState<number | null>(null)
   const [completedLessonIds, setCompletedLessonIds] = useState<number[]>([])
   const [selectedLesson, setSelectedLesson] = useState<Lesson | null>(null)
   const [lessonDetail, setLessonDetail] = useState<{ completed: boolean; completed_at: string | null; progress: LessonProgress | null; slides?: { id: number; file_name: string; url: string }[]; quizzes?: CourseQuiz[]; recap?: { id: number; file_name: string | null; file_size: number | null; kind: string | null; description: string | null; url: string | null } | null; materis?: LessonMateri[] } | null>(null)
@@ -791,11 +793,14 @@ export default function LMS() {
       setLessonDetail(null)
       setView('course-detail')
       setLoadedCourseId(course.id)
+      setCourseMateris([])
+      setOpenMateriId(null)
       loadAssignmentsForCourse(course.id)
       loadCourseQuizzes(course.id)
       const cachedPassword = course.has_password ? localStorage.getItem(passwordCourseKey(course.id)) || undefined : undefined
       lmsApi.courseDetail(course.id, cachedPassword).then(res => {
         setLessons(res.data.course?.lessons || [])
+        setCourseMateris(res.data.materis || [])
         setCompletedLessonIds(res.data.completed_lesson_ids || [])
         setLessonProgressMap(res.data.lesson_progress || {})
         setLessonAtt(res.data.lesson_attendance || {})
@@ -1077,7 +1082,7 @@ export default function LMS() {
       )
     }
     return (
-      <div key={q.id} onClick={() => navigate(`/siswa-dashboard/quiz/${q.id}`)}
+      <div key={q.id} onClick={() => navigate(`/siswa-dashboard/quiz/${q.id}?course_id=${courseId}`)}
         className="bg-white rounded-2xl border border-gray-200 overflow-hidden cursor-pointer hover:border-[#0E6187]/40 transition-all">
         <div className="p-5">
           <div className="flex items-start justify-between gap-3">
@@ -1124,7 +1129,7 @@ export default function LMS() {
           )}
 
           <button
-            onClick={(e) => { e.stopPropagation(); navigate(`/siswa-dashboard/quiz/${q.id}`) }}
+            onClick={(e) => { e.stopPropagation(); navigate(`/siswa-dashboard/quiz/${q.id}?course_id=${courseId}`) }}
             className={`mt-4 w-full flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-bold transition-all ${
               unlocked && !attemptsMaxed
                 ? 'bg-[#0E6187] text-white hover:bg-[#0E6187]/90 shadow-lg shadow-[#0E6187]/20'
@@ -1494,6 +1499,61 @@ export default function LMS() {
     )
   }
 
+  const renderMateriBody = (
+    m: LessonMateri,
+    progress: LessonProgress | null,
+    onHeartbeat: (currentTime: number, duration: number) => void,
+  ) => (
+    <>
+      {m.video_url && (
+        <div className="bg-black rounded-md overflow-hidden">
+          <TrackedVideo
+            url={m.video_url}
+            title={m.title}
+            progress={progress}
+            onHeartbeat={onHeartbeat} />
+        </div>
+      )}
+      {m.content ? (
+        <div className="p-5">
+          <div className="prose prose-sm max-w-none text-gray-600 leading-relaxed
+            [&_img]:max-w-full [&_img]:rounded-xl [&_img]:my-4 [&_img]:shadow-sm
+            [&_iframe]:w-full [&_iframe]:aspect-video [&_iframe]:rounded-xl
+            [&_a]:text-[#0E6187] [&_a]:underline [&_a]:break-words
+            [&_h1]:text-lg [&_h1]:font-bold [&_h1]:text-gray-900 [&_h1]:mt-6 [&_h1]:mb-3
+            [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-gray-900 [&_h2]:mt-5 [&_h2]:mb-2
+            [&_h3]:text-sm [&_h3]:font-bold [&_h3]:text-gray-900 [&_h3]:mt-4 [&_h3]:mb-2
+            [&_p]:mb-3 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:mb-3 [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:mb-3 [&_li]:mb-1.5 [&_li]:pl-1
+            [&_li_ul]:mt-1.5 [&_li_ol]:mt-1.5
+            [&_blockquote]:border-l-4 [&_blockquote]:border-[#0E6187]/30 [&_blockquote]:pl-4 [&_blockquote]:italic [&_blockquote]:text-gray-500"
+            dangerouslySetInnerHTML={{ __html: cleanQuillHtml(m.content) }} />
+        </div>
+      ) : null}
+      {m.file_path && (
+        <a href={m.file_url || `${APP_URL}/storage/${m.file_path}`} target="_blank" rel="noopener noreferrer"
+          className="flex items-center gap-3 bg-[#0E6187]/5 border border-[#0E6187]/10 rounded-md p-3 hover:bg-[#0E6187]/10 transition-colors group">
+          <div className="w-9 h-9 rounded-md bg-[#0E6187]/10 flex items-center justify-center shrink-0">
+            <FileText size={16} className="text-[#0E6187]" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="text-xs font-semibold text-gray-800 truncate group-hover:text-[#0E6187] transition-colors">
+              {m.title}{m.file_name && m.file_name !== m.title ? ` · ${m.file_name}` : ''}
+            </p>
+            <p className="text-[10px] text-gray-400 mt-0.5">
+              {m.file_name}{m.file_size ? ` - ${m.file_size < 1024 * 1024 ? (m.file_size / 1024).toFixed(1) + ' KB' : (m.file_size / (1024 * 1024)).toFixed(1) + ' MB'}` : ''}
+            </p>
+          </div>
+          <Download size={15} className="text-[#0E6187] shrink-0" />
+        </a>
+      )}
+      {m.slides && m.slides.length > 0 && (
+        <div className="mt-3">
+          <LessonSlidesViewer slides={m.slides.map(s => ({ id: s.id, name: s.file_name || 'slide', url: s.url }))} />
+        </div>
+      )}
+    </>
+  )
+
   // ==================== LESSON VIEW ====================
   if (view === 'lesson' && selectedLesson && selectedCourse) {
     const progress = completedLessonIds.length
@@ -1737,52 +1797,7 @@ export default function LMS() {
                   <div className="mx-5 mb-5">
                     {lessonDetail!.materis!.map(m => (
                       <div key={m.id} className="mb-4 last:mb-0">
-                        {m.video_url && (
-                          <div className="bg-black rounded-md overflow-hidden">
-                            <TrackedVideo
-                              url={m.video_url}
-                              title={m.title}
-                              progress={lessonDetail?.progress || null}
-                              onHeartbeat={(currentTime, duration) => sendVideoHeartbeat(selectedLesson.id, currentTime, duration)} />
-                          </div>
-                        )}
-                        {m.content ? (
-                          <div className="p-5">
-                            <div className="prose prose-sm max-w-none text-gray-600 leading-relaxed
-                              [&_img]:max-w-full [&_img]:rounded-xl [&_img]:my-4 [&_img]:shadow-sm
-                              [&_iframe]:w-full [&_iframe]:aspect-video [&_iframe]:rounded-xl
-                              [&_a]:text-[#0E6187] [&_a]:underline [&_a]:break-words
-                              [&_h1]:text-lg [&_h1]:font-bold [&_h1]:text-gray-900 [&_h1]:mt-6 [&_h1]:mb-3
-                              [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-gray-900 [&_h2]:mt-5 [&_h2]:mb-2
-                              [&_h3]:text-sm [&_h3]:font-bold [&_h3]:text-gray-900 [&_h3]:mt-4 [&_h3]:mb-2
-                              [&_p]:mb-3 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:mb-3 [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:mb-3 [&_li]:mb-1.5 [&_li]:pl-1
-                              [&_li_ul]:mt-1.5 [&_li_ol]:mt-1.5
-                              [&_blockquote]:border-l-4 [&_blockquote]:border-[#0E6187]/30 [&_blockquote]:pl-4 [&_blockquote]:italic [&_blockquote]:text-gray-500"
-                              dangerouslySetInnerHTML={{ __html: cleanQuillHtml(m.content) }} />
-                          </div>
-                        ) : null}
-                        {m.file_path && (
-                          <a href={m.file_url || `${APP_URL}/storage/${m.file_path}`} target="_blank" rel="noopener noreferrer"
-                            className="flex items-center gap-3 bg-[#0E6187]/5 border border-[#0E6187]/10 rounded-md p-3 hover:bg-[#0E6187]/10 transition-colors group">
-                            <div className="w-9 h-9 rounded-md bg-[#0E6187]/10 flex items-center justify-center shrink-0">
-                              <FileText size={16} className="text-[#0E6187]" />
-                            </div>
-                            <div className="flex-1 min-w-0">
-                              <p className="text-xs font-semibold text-gray-800 truncate group-hover:text-[#0E6187] transition-colors">
-                                {m.title}{m.file_name && m.file_name !== m.title ? ` · ${m.file_name}` : ''}
-                              </p>
-                              <p className="text-[10px] text-gray-400 mt-0.5">
-                                {m.file_name}{m.file_size ? ` - ${m.file_size < 1024 * 1024 ? (m.file_size / 1024).toFixed(1) + ' KB' : (m.file_size / (1024 * 1024)).toFixed(1) + ' MB'}` : ''}
-                              </p>
-                            </div>
-                            <Download size={15} className="text-[#0E6187] shrink-0" />
-                          </a>
-                        )}
-                        {m.slides && m.slides.length > 0 && (
-                          <div className="mt-3">
-                            <LessonSlidesViewer slides={m.slides.map(s => ({ id: s.id, name: s.file_name || 'slide', url: s.url }))} />
-                          </div>
-                        )}
+                        {renderMateriBody(m, lessonDetail?.progress || null, (currentTime, duration) => sendVideoHeartbeat(selectedLesson.id, currentTime, duration))}
                       </div>
                     ))}
                   </div>
@@ -2282,6 +2297,38 @@ export default function LMS() {
 
         {/* Content */}
         <div className="max-w-lg mx-auto px-4 mt-4">
+          {/* Materi kursus dari bank materi */}
+          {courseMateris.length > 0 && (
+            <div className="bg-white rounded-md border border-slate-200 overflow-hidden shadow-sm mb-4">
+              <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+                <h3 className="text-xs font-bold text-slate-800 flex items-center gap-2">
+                  <BookOpen size={14} className="text-[#0E6187]" />
+                  Materi Kursus
+                </h3>
+                <span className="text-[10px] font-bold text-[#0E6187]">{courseMateris.length} materi</span>
+              </div>
+              <div className="divide-y divide-slate-100">
+                {courseMateris.map(m => {
+                  const open = openMateriId === m.id
+                  return (
+                    <div key={m.id}>
+                      <button onClick={() => setOpenMateriId(open ? null : m.id)} aria-expanded={open}
+                        className="w-full text-left flex items-center gap-3 px-4 py-3.5 hover:bg-slate-50 transition-colors">
+                        <div className="w-8 h-8 rounded-full bg-[#0E6187]/10 text-[#0E6187] flex items-center justify-center shrink-0">
+                          {m.video_url ? <Video size={14} /> : <FileText size={14} />}
+                        </div>
+                        <p className="flex-1 min-w-0 text-[13px] font-semibold text-slate-800 truncate">{m.title}</p>
+                        <ChevronRight size={14} className={`text-slate-300 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
+                      </button>
+                      {/* Materi tingkat kursus tidak punya progres pertemuan, jadi heartbeat video diabaikan. */}
+                      {open && <div className="px-4 pb-4">{renderMateriBody(m, null, () => {})}</div>}
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Lessons Tab */}
             {isQuizCourse ? (
             <div className="bg-white rounded-md border border-slate-200 overflow-hidden shadow-sm">

@@ -398,7 +398,8 @@ interface MateriItem {
   file_size: number | null
   sort: number
   status: string
-  course: { id: number; title: string } | null
+  course: { id: number; title: string; kelas_sensei_id?: number | null } | null
+  courses?: { id: number; title: string }[]
   lessons_count: number
   slides?: { id: number; file_path: string; file_name: string; file_type?: string | null; url?: string }[]
 }
@@ -561,6 +562,8 @@ type View = 'list' | 'quiz' | 'bank' | 'materi-bank' | 'quiz-questions' | 'quiz-
 const inputCls = 'w-full px-3.5 py-2.5 border border-[#dadce0] text-sm focus:outline-none focus:border-[#1a73e8] focus:border-[#1a73e8] bg-white'
 const labelCls = 'block text-sm font-medium text-[#3c4043] mb-1'
 const primaryBtn = 'inline-flex items-center gap-2 bg-[#0E6187] hover:bgbg-[#e8f0fe] text-white px-4 py-2.5 text-sm font-semibold transition-colors  disabled:opacity-50'
+
+const secondaryBtn = 'inline-flex items-center gap-2 border border-[#dadce0] bg-white px-4 py-2.5 text-sm font-semibold text-[#3c4043] hover:bg-[#f8f9fa] transition-colors'
 
 const emptyPaketForm = {
   title: '', description: '', course_id: '', batch_id: '', level: '', category: '',
@@ -861,7 +864,16 @@ export default function DataCourse() {
   const [removedMateriSlideIds, setRemovedMateriSlideIds] = useState<number[]>([])
   const bankMateriQuillRef = useRef<any>(null)
 
-  const [courseTab, setCourseTab] = useState<'lessons' | 'quiz'>('lessons')
+  const [courseTab, setCourseTab] = useState<'lessons' | 'quiz' | 'materi'>('lessons')
+
+  // Materi bank yang dipasang di kursus aktif
+  const [courseMateris, setCourseMateris] = useState<MateriItem[]>([])
+  const [courseMateriLoading, setCourseMateriLoading] = useState(false)
+  const [courseMateriSearch, setCourseMateriSearch] = useState('')
+  const [showMateriPicker, setShowMateriPicker] = useState(false)
+  const [materiPickerSearch, setMateriPickerSearch] = useState('')
+  const [materiPickedIds, setMateriPickedIds] = useState<number[]>([])
+  const [assigningMateris, setAssigningMateris] = useState(false)
   const [courseLessons, setCourseLessons] = useState<LessonItem[]>([])
   const [courseLessonsLoading, setCourseLessonsLoading] = useState(false)
   const [lessonSource, setLessonSource] = useState<'paket' | 'course'>('paket')
@@ -1184,6 +1196,29 @@ export default function DataCourse() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.pathname])
+
+  // Kursus manual tidak punya tab pertemuan, jadi selalu jatuh ke Paket Soal / Materi.
+  const activeCourseTab = activeCourse && !activeCourse.kelas_sensei_id && courseTab === 'lessons' ? 'quiz' : courseTab
+
+  const fetchCourseMateris = (courseId: number) => {
+    setCourseMateriLoading(true)
+    lmsAdminApi.courseMateris(courseId).then(res => {
+      if (activeCourseIdRef.current === courseId) setCourseMateris(res.data.materials || [])
+    }).catch(() => {
+      if (activeCourseIdRef.current === courseId) setCourseMateris([])
+    }).finally(() => {
+      if (activeCourseIdRef.current === courseId) setCourseMateriLoading(false)
+    })
+  }
+
+  const activeCourseIdRef = useRef<number | null>(null)
+  useEffect(() => {
+    activeCourseIdRef.current = activeCourse?.id ?? null
+    setCourseMateris([])
+    setCourseMateriSearch('')
+    if (activeCourse && !activeCourse.kelas_sensei_id) fetchCourseMateris(activeCourse.id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeCourse?.id])
 
   const fetchCategories = () => {
     if (isAdminCabang) { setCategories([]); return }
@@ -1875,9 +1910,73 @@ export default function DataCourse() {
     navigate(`${base}/bank-materi`)
   }
 
+  const openMateriPicker = () => {
+    if (!activeCourse) return
+    setMateriPickedIds([])
+    setMateriPickerSearch('')
+    setShowMateriPicker(true)
+    fetchBankMateris()
+  }
+
+  const toggleMateriPick = (id: number) => {
+    setMateriPickedIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id])
+  }
+
+  const toggleMateriPickAll = () => {
+    const selectable = filteredPickerMateris.filter(m => !courseMateriIds.has(m.id)).map(m => m.id)
+    if (selectable.length === 0) return
+    const allSelected = selectable.every(id => materiPickedIds.includes(id))
+    setMateriPickedIds(prev => allSelected
+      ? prev.filter(id => !selectable.includes(id))
+      : Array.from(new Set([...prev, ...selectable])))
+  }
+
+  const assignSelectedMateris = async () => {
+    if (!activeCourse || materiPickedIds.length === 0) return
+    setAssigningMateris(true)
+    try {
+      const res = await lmsAdminApi.attachCourseMateris(activeCourse.id, materiPickedIds)
+      const attached = Number(res.data?.attached ?? materiPickedIds.length)
+      setShowMateriPicker(false)
+      fetchCourseMateris(activeCourse.id)
+      Swal.fire({
+        icon: attached > 0 ? 'success' : 'info',
+        title: attached > 0 ? `${attached} materi ditambahkan` : 'Materi sudah ada di kursus ini',
+        text: attached > 0 ? `Berhasil ditambahkan ke kursus "${activeCourse.title}"` : undefined,
+        timer: 2000, showConfirmButton: false,
+      })
+    } catch {
+      Swal.fire({ icon: 'error', title: 'Gagal menambahkan materi' })
+    } finally {
+      setAssigningMateris(false)
+    }
+  }
+
+  const detachMateriFromCourse = async (m: MateriItem) => {
+    if (!activeCourse) return
+    const conf = await Swal.fire({
+      title: 'Lepas materi dari kursus?',
+      text: `"${m.title}" akan dilepas dari kursus "${activeCourse.title}". Materinya tetap tersimpan di Bank Materi.`,
+      icon: 'warning',
+      showCancelButton: true, confirmButtonColor: '#d93025', confirmButtonText: 'Lepas', cancelButtonText: 'Batal',
+    })
+    if (!conf.isConfirmed) return
+    try {
+      await lmsAdminApi.detachCourseMateri(activeCourse.id, m.id)
+      fetchCourseMateris(activeCourse.id)
+      Swal.fire({ icon: 'success', title: 'Dilepas dari kursus', timer: 1500, showConfirmButton: false })
+    } catch {
+      Swal.fire({ icon: 'error', title: 'Gagal melepas materi' })
+    }
+  }
+
   const openCreateMateri = () => {
+    const inCourse = view === 'quiz' && activeCourse
     setEditingMateri(null)
-    setMateriForm({ course_id: '', title: '', content: '', video_url: '', sort: String(bankMateris.length + 1), status: 'aktif' })
+    setMateriForm({
+      course_id: inCourse ? String(activeCourse.id) : '', title: '', content: '', video_url: '',
+      sort: String((inCourse ? courseMateris : bankMateris).length + 1), status: 'aktif',
+    })
     setMateriPdf(null)
     setMateriPdfName(null)
     setMateriPdfSize(null)
@@ -1938,7 +2037,8 @@ export default function DataCourse() {
         await lmsAdminApi.storeMateri(fd)
       }
       setShowMateriModal(false)
-      fetchBankMateris()
+      if (view === 'quiz' && activeCourse) fetchCourseMateris(activeCourse.id)
+      else fetchBankMateris()
       Swal.fire({ icon: 'success', title: editingMateri ? 'Materi diperbarui' : 'Materi dibuat', timer: 1500, showConfirmButton: false })
     } catch {
       Swal.fire({ icon: 'error', title: 'Gagal menyimpan' })
@@ -1969,6 +2069,43 @@ export default function DataCourse() {
   const filteredBankMateris = bankMateris.filter(m =>
     !bankMateriSearch || m.title.toLowerCase().includes(bankMateriSearch.toLowerCase())
   )
+
+  const courseMateriIds = new Set(courseMateris.map(m => m.id))
+  const filteredCourseMateris = courseMateris.filter(m =>
+    m.title.toLowerCase().includes(courseMateriSearch.trim().toLowerCase())
+  )
+  const filteredPickerMateris = bankMateris.filter(m =>
+    m.title.toLowerCase().includes(materiPickerSearch.trim().toLowerCase())
+  )
+
+  // Daftar kursus di state hanya satu halaman, jadi kursus yang sedang dipilih
+  // ditambahkan sendiri supaya pilihan di form tidak tampak kosong.
+  const materiFormCourses = [activeCourse, editingMateri?.course]
+    .filter((c): c is NonNullable<typeof c> => !!c && !courses.some(x => x.id === c.id))
+    .filter((c, i, arr) => arr.findIndex(x => x.id === c.id) === i)
+    .map(c => ({ id: c.id, title: c.title }))
+    .concat(courses.map(c => ({ id: c.id, title: c.title })))
+
+  /** Kursus yang memakai materi: kursus asal (hanya kursus manual) + yang ditautkan dari bank. */
+  const materiCourses = (m: MateriItem) => {
+    const all = [...(m.course && !m.course.kelas_sensei_id ? [m.course] : []), ...(m.courses ?? [])]
+    return [...new Map(all.map(c => [c.id, c])).values()]
+  }
+
+  const renderMateriMeta = (m: MateriItem) => {
+    const item = 'flex items-center gap-1 text-[10px] font-medium text-[#80868b]'
+    return (
+      <>
+        {m.video_url && <span className={item}><Video size={10} /> Video</span>}
+        {m.content && <span className={item}><FileText size={10} /> Teks</span>}
+        {m.file_name && <span className={item}><FileText size={10} /> PDF</span>}
+        {!!m.slides?.length && <span className={item}><ImageIcon size={10} /> {m.slides.length} slide</span>}
+        <span className={`text-[10px] font-semibold ${m.status === 'aktif' ? 'text-[#137333]' : 'text-[#80868b]'}`}>
+          {m.status === 'aktif' ? 'Aktif' : 'Nonaktif'}
+        </span>
+      </>
+    )
+  }
 
   const _uploadMateriMedia = (type: 'image' | 'file') => {
     const input = document.createElement('input')
@@ -3222,22 +3359,31 @@ const visibleBatches = filterCabang
               <p className="text-sm text-[#5f6368]">Kelola kursus, materi pembelajaran, dan quiz kandidat</p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            {view === 'quiz' && activeCourse && quizPakets.length > 0 && (!activeCourse.kelas_sensei_id || courseTab === 'quiz') && (
+          <div className="flex flex-wrap items-center gap-2">
+            {view === 'quiz' && activeCourse && quizPakets.length > 0 && activeCourseTab === 'quiz' && (
               <button onClick={() => setShowAkumulasi(true)}
                 title="Gabungkan nilai semua paket soal & tentukan lulus / tidak lulus"
-                className="inline-flex items-center gap-1.5 border border-[#1a73e8] bg-[#e8f0fe] px-3 py-2 text-[12px] font-semibold text-[#1a73e8] hover:bg-[#d2e3fc]">
-                <Calculator size={15} /> Akumulasi Nilai
+                className="inline-flex items-center gap-1.5 border border-[#1a73e8] bg-[#e8f0fe] px-4 py-2.5 text-sm font-semibold text-[#1a73e8] hover:bg-[#d2e3fc]">
+                <Calculator size={16} /> Akumulasi Nilai
               </button>
             )}
             {view === 'quiz' && activeCourse && !isAdminCabang && (
-              !activeCourse.kelas_sensei_id || courseTab === 'quiz' ? (
+              activeCourseTab === 'materi' ? (
+                <>
+                  <button onClick={openCreateMateri} className={primaryBtn}>
+                    <Plus size={16} /> Buat Materi
+                  </button>
+                  <button onClick={openMateriPicker} className={secondaryBtn}>
+                    <BookOpen size={16} /> Materi dari Bank
+                  </button>
+                </>
+              ) : activeCourseTab === 'quiz' ? (
                 <>
                   <button onClick={openCreatePaket} className={primaryBtn}>
                     <Plus size={16} /> Buat Paket
                   </button>
-                  <button onClick={openBankPicker} className="inline-flex items-center gap-1.5 border border-[#dadce0] bg-white px-3 py-2 text-sm font-semibold text-[#5f6368] hover:border-[#dadce0] text-[12px]">
-                    <ListChecks size={15} /> Paket Soal dari Bank
+                  <button onClick={openBankPicker} className={secondaryBtn}>
+                    <ListChecks size={16} /> Paket Soal dari Bank
                   </button>
                 </>
               ) : (
@@ -3537,9 +3683,9 @@ const visibleBatches = filterCabang
         {view === 'quiz' && activeCourse && (
           <>
             <div className="bg-white border border-[#dadce0]">
-              <div className="p-5">
+              <div className="px-5 pt-5">
                 <button onClick={backToList} className="flex items-center gap-1.5 text-sm text-[#5f6368] hover:text-[#1a73e8] transition-colors">
-                  <ChevronUp size={15} className="-rotate-90" /> Kembali
+                  <ArrowLeft size={15} /> Kembali
                 </button>
                 <div className="flex items-center gap-3 mt-4">
                   <div className="w-11 h-11 bg-[#f1f3f4] text-[#5f6368] border border-[#dadce0] flex items-center justify-center shrink-0">
@@ -3550,12 +3696,12 @@ const visibleBatches = filterCabang
                     <p className="text-sm text-[#5f6368]">
                       {[activeCourse.batch_id && batches.find(b => b.id === activeCourse.batch_id)?.nama_batch, activeCourse.level && `Level ${activeCourse.level}`].filter(Boolean).join(' · ') || 'Semua kandidat'}
                       {' · '}{activeCourse.kelas_sensei_id ? `${courseLessons.length} pertemuan · ` : ''}{quizPakets.length} paket soal
+                      {activeCourse.kelas_sensei_id ? '' : ` · ${courseMateris.length} materi`}
                     </p>
                   </div>
-                  
                 </div>
                 {activeCourse.kelas_sensei_id ? (
-                  <div className="mt-4 border-b border-[#dadce0] flex gap-1">
+                  <div className="mt-4 flex gap-1">
                     <button onClick={() => setCourseTab('lessons')}
                       className={`flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 -mb-px transition-colors ${courseTab === 'lessons' ? 'border-[#1a73e8] text-[#1a73e8]' : 'border-transparent text-[#5f6368] hover:text-[#3c4043]'}`}>
                       <BookOpen size={15} /> Daftar Pertemuan
@@ -3563,18 +3709,24 @@ const visibleBatches = filterCabang
                     </button>
                   </div>
                 ) : (
-                  <div className="mt-4 pb-1">
-                    <h3 className="flex items-center gap-2 text-sm font-bold text-[#3c4043]">
-                      <ListChecks size={15} className="text-[#1a73e8]" /> Daftar Paket Soal
-                      <span className="text-[10px] font-bold px-1.5 py-0.5 bg-[#f1f3f4] text-[#5f6368]">{quizPakets.length}</span>
-                    </h3>
+                  <div className="mt-4 flex gap-1" role="tablist">
+                    {([
+                      { key: 'quiz', label: 'Paket Soal', icon: ListChecks, count: quizPakets.length },
+                      { key: 'materi', label: 'Materi', icon: BookOpen, count: courseMateris.length },
+                    ] as const).map(t => (
+                      <button key={t.key} role="tab" aria-selected={activeCourseTab === t.key} onClick={() => setCourseTab(t.key)}
+                        className={`flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 -mb-px transition-colors ${activeCourseTab === t.key ? 'border-[#1a73e8] text-[#1a73e8]' : 'border-transparent text-[#5f6368] hover:text-[#3c4043]'}`}>
+                        <t.icon size={15} /> {t.label}
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 bg-[#f1f3f4] text-[#5f6368]">{t.count}</span>
+                      </button>
+                    ))}
                   </div>
                 )}
               </div>
             </div>
 
             {/* ======= Daftar Pertemuan tab ======= */}
-            {courseTab === 'lessons' && (
+            {activeCourseTab === 'lessons' && (
               <div className="bg-white border border-[#dadce0] overflow-hidden">
                 {courseLessonsLoading ? (
                   <div className="flex flex-col items-center justify-center py-20 text-[#80868b] text-sm gap-2">
@@ -3671,13 +3823,78 @@ const visibleBatches = filterCabang
               </div>
             )}
 
-            {/* ======= Quiz (paket soal) tab ======= */}
-            {courseTab === 'quiz' && (
+            {/* ======= Materi tab ======= */}
+            {activeCourseTab === 'materi' && (
               <>
-                <div className="relative">
-                  <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#80868b]" />
-                  <input value={quizSearch} onChange={e => setQuizSearch(e.target.value)} placeholder="Cari paket soal..." className={`${inputCls} pl-9`} />
-                </div>
+                {courseMateris.length > 0 && (
+                  <div className="relative">
+                    <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#80868b]" />
+                    <input value={courseMateriSearch} onChange={e => setCourseMateriSearch(e.target.value)} placeholder="Cari materi..." className={`${inputCls} pl-9`} />
+                  </div>
+                )}
+
+                {courseMateriLoading && courseMateris.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center py-20 text-[#80868b] text-sm gap-2">
+                    <Loader2 size={24} className="animate-spin text-[#1a73e8]" /> Memuat materi...
+                  </div>
+                ) : filteredCourseMateris.length === 0 ? (
+                  <div className="bg-white border border-[#dadce0] p-14 text-center">
+                    <div className="w-14 h-14 mx-auto bg-[#f1f3f4] flex items-center justify-center mb-3">
+                      <BookOpen size={28} className="text-[#1a73e8]" />
+                    </div>
+                    <p className="text-[#202124] font-semibold">{courseMateris.length > 0 ? 'Materi tidak ditemukan' : 'Belum ada materi'}</p>
+                    <p className="text-[#5f6368] text-sm mt-1">
+                      {courseMateris.length > 0 ? 'Coba ubah kata kunci pencarian' : `Ambil materi dari bank atau buat materi baru untuk kursus "${activeCourse.title}"`}
+                    </p>
+                    {!isAdminCabang && courseMateris.length === 0 && (
+                      <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                        <button onClick={openMateriPicker} className={primaryBtn}>
+                          <BookOpen size={16} /> Materi dari Bank
+                        </button>
+                        <button onClick={openCreateMateri} className={secondaryBtn}>
+                          <Plus size={16} /> Buat Materi
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="bg-white border border-[#dadce0] divide-y divide-[#e8eaed]">
+                    {filteredCourseMateris.map((m, idx) => (
+                      <div key={m.id} className="flex items-center gap-3 px-5 py-4">
+                        <span className="w-5 text-center text-xs font-semibold text-[#80868b] shrink-0">{idx + 1}</span>
+                        <div className="w-9 h-9 flex items-center justify-center shrink-0 bg-[#f1f3f4] text-[#1a73e8]">
+                          {m.video_url ? <Video size={16} /> : m.slides?.length ? <ImageIcon size={16} /> : <FileText size={16} />}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-semibold text-[#202124] truncate">{m.title}</p>
+                          <div className="flex items-center gap-2 mt-1 flex-wrap">{renderMateriMeta(m)}</div>
+                        </div>
+                        {!isAdminCabang && (
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button onClick={() => openEditMateri(m)} className="p-2 hover:bg-[#f1f3f4] transition-colors" title="Edit materi">
+                              <Pencil size={14} className="text-[#5f6368]" />
+                            </button>
+                            <button onClick={() => detachMateriFromCourse(m)} className="p-2 bg-[#fce8e6] hover:bg-[#f6d7d5] transition-colors" title="Lepas dari kursus (tetap di bank)">
+                              <Link2Off size={14} className="text-[#d93025]" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+
+            {/* ======= Quiz (paket soal) tab ======= */}
+            {activeCourseTab === 'quiz' && (
+              <>
+                {quizPakets.length > 0 && (
+                  <div className="relative">
+                    <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#80868b]" />
+                    <input value={quizSearch} onChange={e => setQuizSearch(e.target.value)} placeholder="Cari paket soal..." className={`${inputCls} pl-9`} />
+                  </div>
+                )}
 
                 {quizLoading ? (
                   <div className="flex flex-col items-center justify-center py-20 text-[#80868b] text-sm gap-2">
@@ -3688,12 +3905,19 @@ const visibleBatches = filterCabang
                     <div className="w-14 h-14 mx-auto bg-[#f1f3f4] flex items-center justify-center mb-3">
                       <ListChecks size={28} className="text-[#1a73e8]" />
                     </div>
-                    <p className="text-[#202124] font-semibold">Belum ada paket soal</p>
-                    <p className="text-[#5f6368] text-sm mt-1">Buat paket soal MCQ untuk kursus "{activeCourse.title}"</p>
-                    {!isAdminCabang && (
-                      <button onClick={openCreatePaket} className={`${primaryBtn} mt-5`}>
-                        <Plus size={16} /> Buat Paket Soal
-                      </button>
+                    <p className="text-[#202124] font-semibold">{quizPakets.length > 0 ? 'Paket soal tidak ditemukan' : 'Belum ada paket soal'}</p>
+                    <p className="text-[#5f6368] text-sm mt-1">
+                      {quizPakets.length > 0 ? 'Coba ubah kata kunci pencarian' : `Ambil paket soal dari bank atau buat paket baru untuk kursus "${activeCourse.title}"`}
+                    </p>
+                    {!isAdminCabang && quizPakets.length === 0 && (
+                      <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                        <button onClick={openBankPicker} className={primaryBtn}>
+                          <ListChecks size={16} /> Paket Soal dari Bank
+                        </button>
+                        <button onClick={openCreatePaket} className={secondaryBtn}>
+                          <Plus size={16} /> Buat Paket
+                        </button>
+                      </div>
                     )}
                   </div>
                 ) : renderPaketTable(filteredQuizPakets, 'course')}
@@ -4065,7 +4289,7 @@ const visibleBatches = filterCabang
                 </div>
                 <div className="min-w-0">
                   <h2 className="text-lg font-bold text-[#202124] truncate">Bank Materi</h2>
-                  <p className="text-sm text-[#5f6368]">Semua materi pembelajaran tersimpan di sini, termasuk yang sudah terhubung ke pertemuan</p>
+                  <p className="text-sm text-[#5f6368]">Semua materi pembelajaran tersimpan di sini, termasuk yang sudah dipakai di kursus atau pertemuan</p>
                 </div>
               </div>
             </div>
@@ -4085,7 +4309,7 @@ const visibleBatches = filterCabang
                   <BookOpen size={28} className="text-[#1a73e8]" />
                 </div>
                 <p className="text-[#202124] font-semibold">Belum ada materi di bank</p>
-                <p className="text-[#5f6368] text-sm mt-1">Buat materi untuk disimpan di bank dan hubungkan ke pertemuan nanti</p>
+                <p className="text-[#5f6368] text-sm mt-1">Buat materi untuk disimpan di bank, lalu pasang ke kursus atau pertemuan</p>
                 <button onClick={openCreateMateri} className={`${primaryBtn} mt-5`}>
                   <Plus size={16} /> Buat Materi
                 </button>
@@ -4101,36 +4325,10 @@ const visibleBatches = filterCabang
                       <div className="flex-1 min-w-0">
                         <p className="text-sm font-semibold text-[#202124] truncate">{m.title}</p>
                         <div className="flex items-center gap-2 mt-1 flex-wrap">
-                          {m.course && (
-                            <span className="flex items-center gap-1 text-[10px] font-medium text-[#80868b]">
-                              <BookOpen size={10} /> {m.course.title}
-                            </span>
-                          )}
-                          {m.video_url && (
-                            <span className="flex items-center gap-1 text-[10px] font-medium text-[#80868b]">
-                              <Video size={10} /> Video
-                            </span>
-                          )}
-                          {m.content && (
-                            <span className="flex items-center gap-1 text-[10px] font-medium text-[#80868b]">
-                              <FileText size={10} /> Materi
-                            </span>
-                          )}
-                          {m.file_name && (
-                            <span className="flex items-center gap-1 text-[10px] font-medium text-[#80868b]">
-                              <FileText size={10} /> PDF
-                            </span>
-                          )}
-                          {m.slides && m.slides.length > 0 && (
-                            <span className="flex items-center gap-1 text-[10px] font-medium text-[#80868b]">
-                              <ImageIcon size={10} /> {m.slides.length} slide
-                            </span>
-                          )}
-                          <span className="flex items-center gap-1 text-[10px] font-medium text-[#80868b]">
-                            <Link2 size={10} /> Terhubung ke {m.lessons_count} pertemuan
-                          </span>
-                          <span className={`text-[10px] font-semibold ${m.status === 'aktif' ? 'text-[#188038]' : 'text-[#80868b]'}`}>
-                            {m.status === 'aktif' ? 'Aktif' : 'Nonaktif'}
+                          {renderMateriMeta(m)}
+                          <span className="flex items-center gap-1 text-[10px] font-medium text-[#80868b]"
+                            title={materiCourses(m).map(c => c.title).join(', ') || undefined}>
+                            <Link2 size={10} /> Dipakai di {materiCourses(m).length} kursus · {m.lessons_count} pertemuan
                           </span>
                         </div>
                       </div>
@@ -5285,7 +5483,7 @@ const visibleBatches = filterCabang
 
       {/* ==================== BANK PICKER MODAL ==================== */}
       {showBankPickerModal && activeCourse && (
-        <div className="fixed inset-0 #202124-\[#202124\] z-50 flex items-start justify-center pt-[10vh] pb-8 px-4 overflow-y-auto">
+        <div className="fixed inset-0 bg-black/40 z-50 flex items-start justify-center pt-[10vh] pb-8 px-4 overflow-y-auto">
           <div className="border border-[#dadce0] bg-white -[0_1px_3px_rgba(60,64,67,0.15),0_8px_24px_rgba(60,64,67,0.15)] w-full max-w-4xl overflow-hidden">
             <div className="px-5 py-4 border-b border-[#dadce0] flex items-start justify-between gap-3">
               <div className="min-w-0">
@@ -5449,6 +5647,96 @@ const visibleBatches = filterCabang
         </div>
       )}
 
+      {/* ==================== MATERI PICKER MODAL ==================== */}
+      {showMateriPicker && activeCourse && (
+        <div className="fixed inset-0 bg-black/40 z-50 flex items-start justify-center pt-[10vh] pb-8 px-4 overflow-y-auto">
+          <div role="dialog" aria-label="Materi dari Bank" className="border border-[#dadce0] bg-white w-full max-w-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-[#dadce0] flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="font-semibold text-[#202124]">Materi dari Bank</h3>
+                <p className="text-xs text-[#80868b] mt-0.5">
+                  Centang materi untuk ditambahkan ke kursus "{activeCourse.title}". Materi yang dipakai kursus lain tetap bisa dipilih.
+                </p>
+              </div>
+              <button onClick={() => setShowMateriPicker(false)} aria-label="Tutup" className="p-1.5 hover:bg-[#f1f3f4] transition-colors shrink-0">
+                <X size={20} className="text-[#80868b]" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              {bankMateriLoading ? (
+                <div className="flex flex-col items-center justify-center py-16 text-[#80868b] text-sm gap-2">
+                  <Loader2 size={24} className="animate-spin text-[#1a73e8]" /> Memuat materi...
+                </div>
+              ) : bankMateris.length === 0 ? (
+                <div className="py-14 text-center">
+                  <p className="text-[#202124] font-semibold">Bank materi kosong</p>
+                  <p className="text-[#5f6368] text-sm mt-1">Buat materi terlebih dahulu, lalu tambahkan ke kursus ini</p>
+                </div>
+              ) : (
+                <>
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                    <div className="relative flex-1">
+                      <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#80868b]" />
+                      <input value={materiPickerSearch} onChange={e => setMateriPickerSearch(e.target.value)}
+                        placeholder="Cari materi..." className={`${inputCls} py-2 pl-9`} />
+                    </div>
+                    <button type="button" onClick={toggleMateriPickAll}
+                      className="shrink-0 inline-flex items-center justify-center gap-1.5 border border-[#dadce0] bg-white px-3 py-2 text-xs font-semibold text-[#1a73e8] hover:bg-[#f1f3f4] transition-colors">
+                      <ListChecks size={13} /> Pilih semua
+                    </button>
+                  </div>
+                  {filteredPickerMateris.length === 0 ? (
+                    <div className="border border-[#dadce0] px-6 py-10 text-center text-sm font-semibold text-[#202124]">Tidak ada materi yang cocok</div>
+                  ) : (
+                    <div className="divide-y divide-[#e8eaed] border border-[#dadce0] max-h-[42vh] overflow-y-auto">
+                      {filteredPickerMateris.map(m => {
+                        const inCourse = courseMateriIds.has(m.id)
+                        const others = materiCourses(m).filter(c => c.id !== activeCourse.id)
+                        return (
+                          <label key={m.id}
+                            className={`flex items-start gap-3 px-4 py-3 transition-colors ${inCourse ? 'bg-[#f8f9fa] cursor-not-allowed' : 'hover:bg-[#f8f9fa] cursor-pointer'}`}>
+                            <input type="checkbox" checked={inCourse || materiPickedIds.includes(m.id)} disabled={inCourse}
+                              onChange={() => toggleMateriPick(m.id)} className="mt-0.5 w-4 h-4 disabled:opacity-40" />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <p className={`text-sm font-semibold truncate max-w-full ${inCourse ? 'text-[#5f6368]' : 'text-[#202124]'}`}>{m.title}</p>
+                                {inCourse && (
+                                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 bg-[#e6f4ea] text-[#137333] shrink-0">
+                                    <CheckCircle2 size={10} /> Sudah di kursus ini
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-2 mt-1 flex-wrap">{renderMateriMeta(m)}</div>
+                              {others.length > 0 && (
+                                <p className="flex items-center gap-1 text-[10px] text-[#b06000] mt-1">
+                                  <Link2 size={10} className="shrink-0" />
+                                  <span className="truncate">Juga dipakai: {others.map(c => c.title).join(', ')}</span>
+                                </p>
+                              )}
+                            </div>
+                          </label>
+                        )
+                      })}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+            <div className="px-5 py-4 border-t border-[#dadce0] flex items-center justify-between gap-3">
+              <p className="text-xs text-[#5f6368]">
+                {materiPickedIds.length > 0 ? `${materiPickedIds.length} materi dipilih` : 'Belum ada materi dipilih'}
+              </p>
+              <div className="flex items-center gap-2">
+                <button onClick={() => setShowMateriPicker(false)} className="px-4 py-2.5 text-sm font-medium text-[#5f6368] hover:bg-[#f1f3f4] transition-colors">Batal</button>
+                <button onClick={assignSelectedMateris} disabled={assigningMateris || materiPickedIds.length === 0} className={primaryBtn}>
+                  {assigningMateris ? 'Menambahkan...' : 'Tambahkan'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ==================== LESSON (MATERI) MODAL ==================== */}
       {showLessonModal && (
         <div className="fixed inset-0 #202124-\[#202124\] z-50 flex items-start justify-center pt-[6vh] pb-8 px-4 overflow-y-auto">
@@ -5550,7 +5838,7 @@ const visibleBatches = filterCabang
 
       {/* ==================== BANK MATERI MODAL ==================== */}
       {showMateriModal && (
-        <div className="fixed inset-0 #202124-\[#202124\] z-50 flex items-start justify-center pt-[6vh] pb-8 px-4 overflow-y-auto">
+        <div className="fixed inset-0 bg-black/40 z-50 flex items-start justify-center pt-[6vh] pb-8 px-4 overflow-y-auto">
           <div className="border border-[#dadce0] bg-white -[0_1px_3px_rgba(60,64,67,0.15),0_8px_24px_rgba(60,64,67,0.15)] w-full max-w-2xl overflow-hidden">
             <div className="px-5 py-4 border-b border-[#dadce0] flex items-center justify-between">
               <div>
@@ -5571,7 +5859,7 @@ const visibleBatches = filterCabang
                 <label className={labelCls}>Tautan ke Kursus <span className="text-[#80868b] font-normal">(opsional)</span></label>
                 <select value={materiForm.course_id} onChange={e => setMateriForm({ ...materiForm, course_id: e.target.value })} className={inputCls}>
                   <option value="">Tanpa kursus</option>
-                  {courses.map(c => <option key={c.id} value={c.id}>{c.title}</option>)}
+                  {materiFormCourses.map(c => <option key={c.id} value={c.id}>{c.title}</option>)}
                 </select>
               </div>
               <div>
